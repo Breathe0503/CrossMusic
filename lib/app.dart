@@ -1,0 +1,160 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'ui/pages/home_page.dart';
+import 'ui/pages/search_page.dart';
+import 'ui/pages/library_page.dart';
+import 'ui/pages/player_page.dart';
+import 'ui/pages/playlist_page.dart';
+import 'ui/pages/settings_page.dart';
+import 'ui/pages/login_page.dart';
+import 'ui/widgets/bottom_player_bar.dart';
+
+class CrossMusicApp extends StatelessWidget {
+  const CrossMusicApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp.router(
+      title: 'CrossMusic',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF1DB954), // Spotify 绿色
+          brightness: Brightness.dark,
+        ),
+        scaffoldBackgroundColor: const Color(0xFF121212),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFF121212),
+          elevation: 0,
+        ),
+      ),
+      routerConfig: _router,
+    );
+  }
+}
+
+final GoRouter _router = GoRouter(
+  initialLocation: '/',
+  redirect: (context, state) async {
+    // 异步检查登录状态
+    final isLoggedIn = await _checkLoginStatus();
+    final isLoginPage = state.matchedLocation == '/login';
+    
+    // 如果未登录且不在登录页面，重定向到登录页面
+    if (!isLoggedIn && !isLoginPage) {
+      return '/login';
+    }
+    
+    // 如果已登录且在登录页面，重定向到首页
+    if (isLoggedIn && isLoginPage) {
+      return '/';
+    }
+    
+    return null; // 不需要重定向
+  },
+  routes: [
+    GoRoute(
+      path: '/login',
+      builder: (context, state) => const LoginPage(),
+    ),
+    GoRoute(
+      path: '/',
+      builder: (context, state) => const MainNavigation(),
+    ),
+    GoRoute(
+      path: '/player',
+      builder: (context, state) => const PlayerPage(),
+    ),
+    GoRoute(
+      path: '/playlist/:id',
+      builder: (context, state) {
+        final id = state.pathParameters['id']!;
+        return PlaylistPage(playlistId: id);
+      },
+    ),
+    GoRoute(
+      path: '/settings',
+      builder: (context, state) => const SettingsPage(),
+    ),
+  ],
+);
+
+// 检查登录状态（异步方法）
+Future<bool> _checkLoginStatus() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    // 检查是否有登录标记和必要的配置
+    final isLoggedIn = prefs.getBool('is_logged_in') ?? false;
+    final hasServerUrl = prefs.getString('navidrome_server_url')?.isNotEmpty ?? false;
+    final hasUsername = prefs.getString('navidrome_username')?.isNotEmpty ?? false;
+    final hasPassword = prefs.getString('navidrome_password')?.isNotEmpty ?? false;
+    
+    // 如果所有条件都满足，则认为已登录
+    return isLoggedIn && hasServerUrl && hasUsername && hasPassword;
+  } catch (e) {
+    return false;
+  }
+}
+
+class MainNavigation extends StatefulWidget {
+  const MainNavigation({super.key});
+
+  @override
+  State<MainNavigation> createState() => _MainNavigationState();
+}
+
+class _MainNavigationState extends State<MainNavigation> {
+  int _currentIndex = 0;
+
+  final List<Widget> _pages = [
+    const HomePage(),
+    const SearchPage(),
+    const LibraryPage(),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: IndexedStack(
+        index: _currentIndex,
+        children: _pages,
+      ),
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // 全局浮动播放栏
+          const BottomPlayerBar(),
+          // 底部导航栏
+          NavigationBar(
+            selectedIndex: _currentIndex,
+            onDestinationSelected: (index) {
+              setState(() {
+                _currentIndex = index;
+              });
+            },
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.home_outlined),
+                selectedIcon: Icon(Icons.home),
+                label: '首页',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.search_outlined),
+                selectedIcon: Icon(Icons.search),
+                label: '搜索',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.library_music_outlined),
+                selectedIcon: Icon(Icons.library_music),
+                label: '音乐库',
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+

@@ -1,0 +1,703 @@
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:palette_generator/palette_generator.dart';
+import '../../core/state/player_state.dart';
+import '../widgets/bottom_player_bar.dart';
+
+class PlayerPage extends StatefulWidget {
+  const PlayerPage({super.key});
+
+  @override
+  State<PlayerPage> createState() => _PlayerPageState();
+}
+
+class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateMixin {
+  late AnimationController _rotationController;
+  double _dragStartAngle = 0;
+  double _dragStartProgress = 0;
+  bool _isDragging = false;
+  
+  // 背景颜色
+  Color _dominantColor = const Color(0xFF1DB954);
+  Color _secondaryColor = const Color(0xFF121212);
+  String? _lastCoverUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _rotationController = AnimationController(
+      duration: const Duration(seconds: 20),
+      vsync: this,
+    );
+  }
+
+  @override
+  void dispose() {
+    _rotationController.dispose();
+    super.dispose();
+  }
+
+  // 从封面图片提取颜色
+  Future<void> _extractColors(String? coverUrl) async {
+    if (coverUrl == null || coverUrl == _lastCoverUrl) return;
+    _lastCoverUrl = coverUrl;
+
+    try {
+      final paletteGenerator = await PaletteGenerator.fromImageProvider(
+        NetworkImage(coverUrl),
+        size: const Size(100, 100),
+        maximumColorCount: 16,
+      );
+
+      if (mounted) {
+        setState(() {
+          _dominantColor = paletteGenerator.dominantColor?.color ?? 
+                          paletteGenerator.vibrantColor?.color ?? 
+                          const Color(0xFF1DB954);
+          _secondaryColor = paletteGenerator.darkMutedColor?.color ?? 
+                           paletteGenerator.darkVibrantColor?.color ?? 
+                           const Color(0xFF121212);
+        });
+      }
+    } catch (e) {
+      // 提取失败时使用默认颜色
+      if (mounted) {
+        setState(() {
+          _dominantColor = const Color(0xFF1DB954);
+          _secondaryColor = const Color(0xFF121212);
+        });
+      }
+    }
+  }
+
+  void _updateRotation(PlayerState playerState) {
+    if (playerState.isPlaying && !_isDragging) {
+      if (!_rotationController.isAnimating) {
+        _rotationController.repeat();
+      }
+    } else {
+      _rotationController.stop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Consumer<PlayerState>(
+      builder: (context, playerState, child) {
+        final track = playerState.currentTrack;
+        
+        // 更新旋转状态和提取颜色
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _updateRotation(playerState);
+          _extractColors(track?.coverUrl);
+        });
+
+        if (track == null) {
+          return Scaffold(
+            appBar: AppBar(
+              title: const Text('播放器'),
+            ),
+            body: const Center(
+              child: Text('没有正在播放的歌曲'),
+            ),
+          );
+        }
+
+        return Scaffold(
+          extendBodyBehindAppBar: true,
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            title: const Text('正在播放'),
+            actions: [
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert),
+                onSelected: (value) {
+                  _handleMenuAction(context, value, playerState);
+                },
+                itemBuilder: (context) => [
+                  const PopupMenuItem(
+                    value: 'add_to_playlist',
+                    child: Row(
+                      children: [
+                        Icon(Icons.playlist_add, size: 20),
+                        SizedBox(width: 12),
+                        Text('添加到播放列表'),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'view_artist',
+                    child: Row(
+                      children: [
+                        Icon(Icons.person, size: 20),
+                        SizedBox(width: 12),
+                        Text('查看艺术家'),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'share',
+                    child: Row(
+                      children: [
+                        Icon(Icons.share, size: 20),
+                        SizedBox(width: 12),
+                        Text('分享'),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          body: Stack(
+            children: [
+              // 背景渐变（基于封面图片）
+              _buildGradientBackground(track.coverUrl),
+              // 内容
+              Column(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        children: [
+                          SizedBox(height: MediaQuery.of(context).padding.top + 56 + 20),
+                          // 碟片
+                          _buildDiscPlayer(playerState, track.coverUrl),
+                          const SizedBox(height: 30),
+                          // 歌曲信息
+                          Text(
+                            track.title,
+                            style: const TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.bold,
+                              shadows: [
+                                Shadow(
+                                  color: Colors.black54,
+                                  blurRadius: 4,
+                                ),
+                              ],
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            track.artist,
+                            style: TextStyle(
+                              fontSize: 18,
+                              color: Colors.grey[300],
+                              shadows: const [
+                                Shadow(
+                                  color: Colors.black54,
+                                  blurRadius: 4,
+                                ),
+                              ],
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 30),
+                          // 进度条
+                          _buildProgressBar(playerState),
+                          const SizedBox(height: 24),
+                          // 控制按钮
+                          _buildControlButtons(playerState),
+                        ],
+                      ),
+                    ),
+                  ),
+                  // 底部播放栏
+                  const BottomPlayerBar(),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  // 构建渐变背景（基于提取的颜色）
+  Widget _buildGradientBackground(String? coverUrl) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 500),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            _dominantColor.withValues(alpha: 0.8),
+            _dominantColor.withValues(alpha: 0.4),
+            _secondaryColor.withValues(alpha: 0.9),
+            const Color(0xFF121212),
+          ],
+          stops: const [0.0, 0.3, 0.7, 1.0],
+        ),
+      ),
+    );
+  }
+
+  // 构建碟片播放器
+  Widget _buildDiscPlayer(PlayerState playerState, String? coverUrl) {
+    final size = MediaQuery.of(context).size.width - 80;
+    final duration = playerState.duration ?? Duration.zero;
+    final position = playerState.position;
+    final progress = duration.inMilliseconds > 0
+        ? position.inMilliseconds / duration.inMilliseconds
+        : 0.0;
+
+    return GestureDetector(
+      onPanStart: (details) {
+        _isDragging = true;
+        _rotationController.stop();
+        _dragStartAngle = _getAngleFromPosition(details.localPosition, size);
+        _dragStartProgress = progress;
+      },
+      onPanUpdate: (details) {
+        if (!_isDragging) return;
+        
+        final currentAngle = _getAngleFromPosition(details.localPosition, size);
+        var angleDiff = currentAngle - _dragStartAngle;
+        
+        // 处理角度跨越边界的情况
+        if (angleDiff > math.pi) {
+          angleDiff -= 2 * math.pi;
+        } else if (angleDiff < -math.pi) {
+          angleDiff += 2 * math.pi;
+        }
+        
+        // 将角度差转换为进度差（一圈对应整首歌）
+        final progressDiff = angleDiff / (2 * math.pi);
+        var newProgress = (_dragStartProgress + progressDiff).clamp(0.0, 1.0);
+        
+        // 实时更新进度
+        if (duration.inMilliseconds > 0) {
+          final newPosition = Duration(
+            milliseconds: (newProgress * duration.inMilliseconds).round(),
+          );
+          playerState.seek(newPosition);
+        }
+      },
+      onPanEnd: (details) {
+        _isDragging = false;
+        if (playerState.isPlaying) {
+          _rotationController.repeat();
+        }
+      },
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            // 旋转的碟片
+            AnimatedBuilder(
+              animation: _rotationController,
+              builder: (context, child) {
+                return Transform.rotate(
+                  angle: _rotationController.value * 2 * math.pi,
+                  child: child,
+                );
+              },
+              child: Container(
+                width: size - 20,
+                height: size - 20,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.black,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.5),
+                      blurRadius: 20,
+                      spreadRadius: 5,
+                    ),
+                  ],
+                ),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    // 碟片纹路
+                    ...List.generate(8, (index) {
+                      return Container(
+                        width: size - 20 - (index * 20),
+                        height: size - 20 - (index * 20),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: Colors.grey[900]!.withValues(alpha: 0.5),
+                            width: 1,
+                          ),
+                        ),
+                      );
+                    }),
+                    // 封面图片（中心）
+                    Container(
+                      width: size * 0.54,
+                      height: size * 0.54,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.3),
+                            blurRadius: 10,
+                          ),
+                        ],
+                      ),
+                      child: ClipOval(
+                        child: coverUrl != null
+                            ? Image.network(
+                                coverUrl,
+                                fit: BoxFit.cover,
+                                errorBuilder: (context, error, stackTrace) {
+                                  return _buildDefaultCover();
+                                },
+                              )
+                            : _buildDefaultCover(),
+                      ),
+                    ),
+                    // 中心孔
+                    Container(
+                      width: 20,
+                      height: 20,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.grey[900],
+                        border: Border.all(
+                          color: Colors.grey[700]!,
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            // 拖动提示
+            if (_isDragging)
+              Positioned(
+                bottom: 10,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.black87,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Text(
+                    _formatDuration(position),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // 计算触摸点相对于中心的角度
+  double _getAngleFromPosition(Offset position, double size) {
+    final center = Offset(size / 2, size / 2);
+    final dx = position.dx - center.dx;
+    final dy = position.dy - center.dy;
+    return math.atan2(dy, dx);
+  }
+
+  Widget _buildDefaultCover() {
+    return Container(
+      color: Colors.grey[800],
+      child: const Icon(
+        Icons.music_note,
+        size: 60,
+        color: Colors.white54,
+      ),
+    );
+  }
+
+  Widget _buildProgressBar(PlayerState playerState) {
+    final duration = playerState.duration ?? Duration.zero;
+    final position = playerState.position;
+    final progress = duration.inMilliseconds > 0
+        ? position.inMilliseconds / duration.inMilliseconds
+        : 0.0;
+
+    return Column(
+      children: [
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 4,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+          ),
+          child: Slider(
+            value: progress.clamp(0.0, 1.0),
+            onChanged: (value) {
+              final newPosition = Duration(
+                milliseconds: (value * duration.inMilliseconds).round(),
+              );
+              playerState.seek(newPosition);
+            },
+            activeColor: const Color(0xFF1DB954),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                _formatDuration(position),
+                style: TextStyle(
+                  color: Colors.grey[400],
+                  fontSize: 12,
+                ),
+              ),
+              Text(
+                _formatDuration(duration),
+                style: TextStyle(
+                  color: Colors.grey[400],
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildControlButtons(PlayerState playerState) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        // 播放模式按钮
+        _buildPlayModeButton(playerState),
+        const SizedBox(width: 16),
+        IconButton(
+          icon: const Icon(Icons.skip_previous),
+          iconSize: 40,
+          onPressed: playerState.queue.isEmpty
+              ? null
+              : () {
+                  playerState.playPrevious();
+                },
+        ),
+        const SizedBox(width: 16),
+        Container(
+          decoration: const BoxDecoration(
+            color: Color(0xFF1DB954),
+            shape: BoxShape.circle,
+          ),
+          child: IconButton(
+            icon: Icon(
+              playerState.isPlaying ? Icons.pause : Icons.play_arrow,
+            ),
+            iconSize: 48,
+            color: Colors.white,
+            onPressed: () {
+              if (playerState.isPlaying) {
+                playerState.pause();
+              } else {
+                playerState.play();
+              }
+            },
+          ),
+        ),
+        const SizedBox(width: 16),
+        IconButton(
+          icon: const Icon(Icons.skip_next),
+          iconSize: 40,
+          onPressed: playerState.queue.isEmpty
+              ? null
+              : () {
+                  playerState.playNext();
+                },
+        ),
+        const SizedBox(width: 16),
+        // 队列按钮
+        IconButton(
+          icon: const Icon(Icons.queue_music),
+          iconSize: 28,
+          onPressed: () {
+            _showQueueBottomSheet(context, playerState);
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPlayModeButton(PlayerState playerState) {
+    IconData icon;
+    Color? color;
+    String tooltip;
+
+    switch (playerState.playMode) {
+      case PlayMode.sequence:
+        icon = Icons.arrow_forward;
+        color = null;
+        tooltip = '顺序播放';
+        break;
+      case PlayMode.repeatAll:
+        icon = Icons.repeat;
+        color = const Color(0xFF1DB954);
+        tooltip = '列表循环';
+        break;
+      case PlayMode.repeatOne:
+        icon = Icons.repeat_one;
+        color = const Color(0xFF1DB954);
+        tooltip = '单曲循环';
+        break;
+      case PlayMode.shuffle:
+        icon = Icons.shuffle;
+        color = const Color(0xFF1DB954);
+        tooltip = '随机播放';
+        break;
+    }
+
+    return IconButton(
+      icon: Icon(icon, color: color),
+      iconSize: 28,
+      tooltip: tooltip,
+      onPressed: () {
+        playerState.togglePlayMode();
+        ScaffoldMessenger.of(context).clearSnackBars();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(_getNextModeText(playerState.playMode)),
+            duration: const Duration(seconds: 1),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      },
+    );
+  }
+
+  String _getNextModeText(PlayMode mode) {
+    switch (mode) {
+      case PlayMode.sequence:
+        return '顺序播放';
+      case PlayMode.repeatAll:
+        return '列表循环';
+      case PlayMode.repeatOne:
+        return '单曲循环';
+      case PlayMode.shuffle:
+        return '随机播放';
+    }
+  }
+
+  String _formatDuration(Duration duration) {
+    final minutes = duration.inMinutes;
+    final seconds = duration.inSeconds % 60;
+    return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+  }
+
+  void _showQueueBottomSheet(BuildContext context, PlayerState playerState) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      builder: (context) => DraggableScrollableSheet(
+        initialChildSize: 0.6,
+        minChildSize: 0.3,
+        maxChildSize: 0.9,
+        expand: false,
+        builder: (context, scrollController) => Column(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    '播放队列 (${playerState.queue.length})',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      playerState.clearQueue();
+                      Navigator.pop(context);
+                    },
+                    child: const Text('清空'),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: playerState.queue.isEmpty
+                  ? const Center(child: Text('队列为空'))
+                  : ListView.builder(
+                      controller: scrollController,
+                      itemCount: playerState.queue.length,
+                      itemBuilder: (context, index) {
+                        final track = playerState.queue[index];
+                        final isPlaying = track.id == playerState.currentTrack?.id;
+                        return ListTile(
+                          leading: isPlaying
+                              ? const Icon(Icons.play_arrow, color: Color(0xFF1DB954))
+                              : Text('${index + 1}'),
+                          title: Text(
+                            track.title,
+                            style: TextStyle(
+                              color: isPlaying ? const Color(0xFF1DB954) : null,
+                              fontWeight: isPlaying ? FontWeight.bold : null,
+                            ),
+                          ),
+                          subtitle: Text(track.artist),
+                          onTap: () {
+                            playerState.playTrack(track, queue: playerState.queue);
+                            Navigator.pop(context);
+                          },
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _handleMenuAction(
+    BuildContext context,
+    String action,
+    PlayerState playerState,
+  ) {
+    final track = playerState.currentTrack;
+    if (track == null) return;
+
+    switch (action) {
+      case 'add_to_playlist':
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('添加到播放列表功能待实现'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+        break;
+      case 'view_artist':
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('查看艺术家: ${track.artist}'),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+        break;
+      case 'share':
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('分享: ${track.title} - ${track.artist}'),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+        break;
+    }
+  }
+}
+
