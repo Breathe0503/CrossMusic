@@ -8,6 +8,7 @@ import 'ui/pages/player_page.dart';
 import 'ui/pages/playlist_page.dart';
 import 'ui/pages/settings_page.dart';
 import 'ui/pages/login_page.dart';
+import 'ui/pages/lyrics_page.dart';
 import 'ui/widgets/bottom_player_bar.dart';
 
 class CrossMusicApp extends StatelessWidget {
@@ -28,6 +29,12 @@ class CrossMusicApp extends StatelessWidget {
         appBarTheme: const AppBarTheme(
           backgroundColor: Color(0xFF121212),
           elevation: 0,
+        ),
+        // 禁用点击音效和触觉反馈
+        splashFactory: NoSplash.splashFactory,
+        highlightColor: Colors.transparent,
+        listTileTheme: const ListTileThemeData(
+          enableFeedback: false,
         ),
       ),
       routerConfig: _router,
@@ -77,6 +84,10 @@ final GoRouter _router = GoRouter(
     GoRoute(
       path: '/settings',
       builder: (context, state) => const SettingsPage(),
+    ),
+    GoRoute(
+      path: '/lyrics',
+      builder: (context, state) => const LyricsPage(),
     ),
   ],
 );

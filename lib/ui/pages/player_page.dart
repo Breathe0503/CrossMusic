@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:palette_generator/palette_generator.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/state/player_state.dart';
 import '../widgets/bottom_player_bar.dart';
 
@@ -167,20 +169,39 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                           // 碟片
                           _buildDiscPlayer(playerState, track.coverUrl),
                           const SizedBox(height: 30),
-                          // 歌曲信息
-                          Text(
-                            track.title,
-                            style: const TextStyle(
-                              fontSize: 24,
-                              fontWeight: FontWeight.bold,
-                              shadows: [
-                                Shadow(
-                                  color: Colors.black54,
-                                  blurRadius: 4,
+                          // 歌曲信息（点击跳转歌词）
+                          GestureDetector(
+                            onTap: () {
+                              context.push('/lyrics');
+                            },
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    track.title,
+                                    style: const TextStyle(
+                                      fontSize: 24,
+                                      fontWeight: FontWeight.bold,
+                                      shadows: [
+                                        Shadow(
+                                          color: Colors.black54,
+                                          blurRadius: 4,
+                                        ),
+                                      ],
+                                    ),
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Icon(
+                                  Icons.lyrics_outlined,
+                                  size: 20,
+                                  color: Colors.grey[400],
                                 ),
                               ],
                             ),
-                            textAlign: TextAlign.center,
                           ),
                           const SizedBox(height: 8),
                           Text(
@@ -248,6 +269,10 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
         : 0.0;
 
     return GestureDetector(
+      onTap: () {
+        // 点击碟片显示歌曲详情
+        _showTrackDetails(context, playerState);
+      },
       onPanStart: (details) {
         _isDragging = true;
         _rotationController.stop();
@@ -664,6 +689,271 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     );
   }
 
+  // 显示歌曲详情
+  void _showTrackDetails(BuildContext context, PlayerState playerState) {
+    final track = playerState.currentTrack;
+    if (track == null) return;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => DraggableScrollableSheet(
+        initialChildSize: 0.65,
+        minChildSize: 0.4,
+        maxChildSize: 0.9,
+        expand: false,
+        builder: (context, scrollController) => SingleChildScrollView(
+          controller: scrollController,
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 拖动指示器
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey[600],
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 24),
+              // 封面图片
+              Container(
+                width: 120,
+                height: 120,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.3),
+                    blurRadius: 10,
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: track.coverUrl != null
+                    ? Image.network(
+                        track.coverUrl!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stackTrace) {
+                          return Container(
+                            color: Colors.grey[800],
+                            child: const Icon(Icons.music_note, size: 48, color: Colors.white54),
+                          );
+                        },
+                      )
+                    : Container(
+                        color: Colors.grey[800],
+                        child: const Icon(Icons.music_note, size: 48, color: Colors.white54),
+                      ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            // 标题
+            const Text(
+              '歌曲详情',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 16),
+            // 详情列表
+            _buildDetailRow('歌曲名称', track.title),
+            _buildDetailRow('艺术家', track.artist),
+            _buildDetailRow('专辑', track.album ?? '未知专辑'),
+            _buildDetailRow('时长', _formatDuration(Duration(seconds: track.duration))),
+            const Divider(height: 24),
+            // 音频技术信息
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '音频信息',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.grey,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            _buildDetailRow('格式', track.formatDisplay),
+            _buildDetailRow('比特率', track.bitRateDisplay),
+            _buildDetailRow('比特深度', track.bitDepthDisplay),
+            _buildDetailRow('采样率', track.samplingRateDisplay),
+            _buildDetailRow('声道', track.channelDisplay),
+            _buildDetailRow('文件大小', track.sizeDisplay),
+            const SizedBox(height: 16),
+          ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // 构建详情行
+  Widget _buildDetailRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 80,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: Colors.grey[500],
+                fontSize: 14,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontSize: 14,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 显示艺术家信息
+  void _showArtistInfo(BuildContext context, String artistName) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // 拖动指示器
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey[600],
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 24),
+            // 艺术家图标
+            Container(
+              width: 80,
+              height: 80,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.grey[800],
+              ),
+              child: const Icon(
+                Icons.person,
+                size: 48,
+                color: Colors.white54,
+              ),
+            ),
+            const SizedBox(height: 16),
+            // 艺术家名称
+            Text(
+              artistName,
+              style: const TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.bold,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 24),
+            // 搜索按钮
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: () => _searchArtistOnGoogle(artistName),
+                icon: const Icon(Icons.search),
+                label: const Text('在 Google 搜索艺术家简介'),
+                style: ElevatedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => _searchArtistOnWikipedia(artistName),
+                icon: const Icon(Icons.menu_book),
+                label: const Text('在维基百科查看'),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => _searchArtistOnBaidu(artistName),
+                icon: const Icon(Icons.language),
+                label: const Text('在百度百科查看'),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // 在 Google 搜索艺术家
+  Future<void> _searchArtistOnGoogle(String artistName) async {
+    final query = Uri.encodeComponent('$artistName 歌手 简介');
+    final url = Uri.parse('https://www.google.com/search?q=$query');
+    if (await canLaunchUrl(url)) {
+      await launchUrl(url, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  // 在维基百科搜索艺术家
+  Future<void> _searchArtistOnWikipedia(String artistName) async {
+    final query = Uri.encodeComponent(artistName);
+    final url = Uri.parse('https://zh.wikipedia.org/wiki/$query');
+    if (await canLaunchUrl(url)) {
+      await launchUrl(url, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  // 在百度百科搜索艺术家
+  Future<void> _searchArtistOnBaidu(String artistName) async {
+    final query = Uri.encodeComponent(artistName);
+    final url = Uri.parse('https://baike.baidu.com/item/$query');
+    if (await canLaunchUrl(url)) {
+      await launchUrl(url, mode: LaunchMode.externalApplication);
+    }
+  }
+
   void _handleMenuAction(
     BuildContext context,
     String action,
@@ -682,12 +972,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
         );
         break;
       case 'view_artist':
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('查看艺术家: ${track.artist}'),
-            duration: const Duration(seconds: 2),
-          ),
-        );
+        _showArtistInfo(context, track.artist);
         break;
       case 'share':
         ScaffoldMessenger.of(context).showSnackBar(

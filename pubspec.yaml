@@ -45,6 +45,9 @@ dependencies:
   # 颜色提取
   palette_generator: ^0.3.3+4
 
+  # URL 启动器
+  url_launcher: ^6.2.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

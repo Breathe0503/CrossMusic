@@ -44,11 +44,11 @@ class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStat
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 2, vsync: this, initialIndex: 1);
     _tabController.addListener(_onTabChanged);
     _albumScrollController.addListener(_onAlbumScroll);
     _songScrollController.addListener(_onSongScroll);
-    _loadPlaylists();
+    _loadSongs();  // 默认加载歌曲
   }
 
   @override
@@ -62,7 +62,12 @@ class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStat
     super.dispose();
   }
 
+  bool _albumsInitialized = false;  // 标记专辑是否已初始化加载
+
   void _onTabChanged() {
+    if (_tabController.index == 0 && !_albumsInitialized && !_isLoadingAlbums) {
+      _loadPlaylists();
+    }
     if (_tabController.index == 1 && !_songsInitialized && !_isLoadingSongs) {
       _loadSongs();
     }
@@ -118,6 +123,7 @@ class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStat
   Future<void> _loadPlaylists() async {
     setState(() {
       _isLoadingAlbums = true;
+      _albumsInitialized = true;
       _albumOffset = 0;
       _hasMoreAlbums = true;
     });
@@ -402,6 +408,14 @@ class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStat
 
   // ========== 专辑标签页 ==========
   Widget _buildAlbumsTab() {
+    // 首次进入时触发加载
+    if (!_albumsInitialized && !_isLoadingAlbums) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _loadPlaylists();
+      });
+      return const Center(child: CircularProgressIndicator());
+    }
+    
     if (_isLoadingAlbums) {
       return const Center(child: CircularProgressIndicator());
     }

@@ -131,7 +131,7 @@ class _HomePageState extends State<HomePage> {
                             onTap: () {
                               final playerState =
                                   Provider.of<PlayerState>(context, listen: false);
-                              playerState.playTrack(track);
+                              playerState.playTrack(track, queue: tracks);
                               context.push('/player');
                             },
                           );

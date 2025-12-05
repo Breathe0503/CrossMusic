@@ -151,6 +151,14 @@ class ApiService {
     final album = song['album'];
     final duration = (song['duration'] as num?)?.toInt() ?? 0;
     
+    // 音频技术信息
+    final bitRate = (song['bitRate'] as num?)?.toInt();
+    final bitDepth = (song['bitDepth'] as num?)?.toInt();
+    final samplingRate = (song['samplingRate'] as num?)?.toInt();
+    final channelCount = (song['channelCount'] as num?)?.toInt();
+    final suffix = song['suffix'] as String?;
+    final size = (song['size'] as num?)?.toInt();
+    
     // 构建流媒体URL
     final streamUrl = _buildStreamUrl(id);
     
@@ -168,6 +176,12 @@ class ApiService {
       coverUrl: coverUrl,
       audioUrl: streamUrl,
       duration: duration,
+      bitRate: bitRate,
+      bitDepth: bitDepth,
+      samplingRate: samplingRate,
+      channelCount: channelCount,
+      suffix: suffix,
+      size: size,
     );
   }
   
@@ -594,6 +608,131 @@ class ApiService {
     } catch (e) {
       throw Exception('创建播放列表失败: $e');
     }
+  }
+
+  // 获取歌词（从服务器）
+  Future<String?> getLyrics({
+    required String artist,
+    required String title,
+  }) async {
+    try {
+      final response = await _request('getLyrics', params: {
+        'artist': artist,
+        'title': title,
+      });
+      
+      final lyricsData = response['lyrics'];
+      if (lyricsData == null) {
+        return null;
+      }
+      
+      // Subsonic API 返回的歌词可能是对象或字符串
+      if (lyricsData is Map) {
+        return lyricsData['value'] as String?;
+      } else if (lyricsData is String) {
+        return lyricsData;
+      }
+      
+      return null;
+    } catch (e) {
+      // 如果获取失败，返回 null
+      return null;
+    }
+  }
+
+  // 从网易云音乐搜索歌词
+  Future<String?> searchLyricsFromNetease({
+    required String artist,
+    required String title,
+  }) async {
+    try {
+      // 搜索歌曲获取 ID
+      final searchUrl = 'https://music.163.com/api/search/get/web?csrf_token=&type=1&s=${Uri.encodeComponent('$title $artist')}&limit=1';
+      final searchResponse = await _dio.get(searchUrl);
+      
+      if (searchResponse.statusCode != 200) return null;
+      
+      final searchData = searchResponse.data;
+      if (searchData == null || searchData['result'] == null) return null;
+      
+      final songs = searchData['result']['songs'];
+      if (songs == null || songs.isEmpty) return null;
+      
+      final songId = songs[0]['id'];
+      if (songId == null) return null;
+      
+      // 获取歌词
+      final lyricsUrl = 'https://music.163.com/api/song/lyric?id=$songId&lv=1';
+      final lyricsResponse = await _dio.get(lyricsUrl);
+      
+      if (lyricsResponse.statusCode != 200) return null;
+      
+      final lyricsData = lyricsResponse.data;
+      if (lyricsData == null || lyricsData['lrc'] == null) return null;
+      
+      final lyric = lyricsData['lrc']['lyric'] as String?;
+      if (lyric == null || lyric.isEmpty) return null;
+      
+      // 清理歌词格式（移除时间标签）
+      return _cleanLyrics(lyric);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // 从 QQ 音乐搜索歌词
+  Future<String?> searchLyricsFromQQ({
+    required String artist,
+    required String title,
+  }) async {
+    try {
+      // QQ 音乐搜索 API
+      final searchUrl = 'https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=${Uri.encodeComponent('$title $artist')}&format=json&n=1';
+      final searchResponse = await _dio.get(searchUrl);
+      
+      if (searchResponse.statusCode != 200) return null;
+      
+      final searchData = searchResponse.data;
+      if (searchData == null || searchData['data'] == null) return null;
+      
+      final songs = searchData['data']['song']?['list'];
+      if (songs == null || songs.isEmpty) return null;
+      
+      final songMid = songs[0]['songmid'];
+      if (songMid == null) return null;
+      
+      // 获取歌词
+      final lyricsUrl = 'https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=$songMid&format=json&nobase64=1';
+      final lyricsResponse = await _dio.get(
+        lyricsUrl,
+        options: Options(headers: {'Referer': 'https://y.qq.com/'}),
+      );
+      
+      if (lyricsResponse.statusCode != 200) return null;
+      
+      final lyricsData = lyricsResponse.data;
+      if (lyricsData == null || lyricsData['lyric'] == null) return null;
+      
+      final lyric = lyricsData['lyric'] as String?;
+      if (lyric == null || lyric.isEmpty) return null;
+      
+      return _cleanLyrics(lyric);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // 清理歌词格式（移除时间标签）
+  String _cleanLyrics(String lyrics) {
+    // 移除时间标签 [00:00.00]
+    final cleanedLyrics = lyrics
+        .replaceAll(RegExp(r'\[\d{2}:\d{2}\.\d{2,3}\]'), '')
+        .replaceAll(RegExp(r'\[\d{2}:\d{2}\]'), '')
+        .split('\n')
+        .where((line) => line.trim().isNotEmpty)
+        .where((line) => !line.startsWith('['))  // 移除其他标签行
+        .join('\n');
+    return cleanedLyrics.trim();
   }
 
 }
