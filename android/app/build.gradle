@@ -53,6 +53,17 @@ android {
             signingConfig signingConfigs.debug
         }
     }
+
+    // 自定义 APK 输出文件名
+    applicationVariants.all { variant ->
+        variant.outputs.all {
+            def appName = "CrossMusic"
+            def buildType = variant.buildType.name
+            def versionName = variant.versionName
+            def versionCode = variant.versionCode
+            outputFileName = "${appName}-${buildType}-v${versionName}-${versionCode}.apk"
+        }
+    }
 }
 
 flutter {
