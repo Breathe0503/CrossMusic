@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import '../models/track.dart';
@@ -269,9 +270,28 @@ class PlayerState extends ChangeNotifier {
       return;
     }
     
-    // 计算下一首的索引
-    final nextIndex = (_currentIndex + 1) % _queue.length;
-    final nextTrack = _queue[nextIndex];
+    Track nextTrack;
+    int nextIndex;
+    
+    // 随机播放：从队列中随机选择一首（排除当前歌曲）
+    if (_playMode == PlayMode.shuffle) {
+      if (_queue.length == 1) {
+        // 如果只有一首歌，直接播放
+        nextTrack = _queue[0];
+        nextIndex = 0;
+      } else {
+        // 随机选择一首（排除当前歌曲）
+        final availableIndices = List.generate(_queue.length, (i) => i)
+            .where((i) => i != _currentIndex)
+            .toList();
+        nextIndex = availableIndices[math.Random().nextInt(availableIndices.length)];
+        nextTrack = _queue[nextIndex];
+      }
+    } else {
+      // 顺序播放或列表循环：按顺序播放下一首
+      nextIndex = (_currentIndex + 1) % _queue.length;
+      nextTrack = _queue[nextIndex];
+    }
     
     // 更新当前索引
     _currentIndex = nextIndex;
@@ -291,11 +311,30 @@ class PlayerState extends ChangeNotifier {
       return;
     }
     
-    // 计算上一首的索引
-    final prevIndex = _currentIndex > 0 
-        ? _currentIndex - 1 
-        : _queue.length - 1;
-    final prevTrack = _queue[prevIndex];
+    Track prevTrack;
+    int prevIndex;
+    
+    // 随机播放：从队列中随机选择一首（排除当前歌曲）
+    if (_playMode == PlayMode.shuffle) {
+      if (_queue.length == 1) {
+        // 如果只有一首歌，直接播放
+        prevTrack = _queue[0];
+        prevIndex = 0;
+      } else {
+        // 随机选择一首（排除当前歌曲）
+        final availableIndices = List.generate(_queue.length, (i) => i)
+            .where((i) => i != _currentIndex)
+            .toList();
+        prevIndex = availableIndices[math.Random().nextInt(availableIndices.length)];
+        prevTrack = _queue[prevIndex];
+      }
+    } else {
+      // 顺序播放或列表循环：按顺序播放上一首
+      prevIndex = _currentIndex > 0 
+          ? _currentIndex - 1 
+          : _queue.length - 1;
+      prevTrack = _queue[prevIndex];
+    }
     
     // 更新当前索引
     _currentIndex = prevIndex;

@@ -1,12 +1,27 @@
 import 'package:just_audio/just_audio.dart';
+import 'package:audio_service/audio_service.dart';
 import '../models/track.dart';
+import 'audio_handler_service.dart';
 
 class AudioPlayerService {
   final AudioPlayer _audioPlayer = AudioPlayer();
   bool _isLoading = false;
+  AudioHandler? _audioHandler;
 
   AudioPlayer get player => _audioPlayer;
   bool get isLoading => _isLoading;
+
+  /// 初始化音频处理器
+  Future<void> initialize() async {
+    _audioHandler = await AudioHandlerService.getInstance();
+    // 将播放器实例传递给音频处理器
+    if (_audioHandler is CrossMusicAudioHandler) {
+      (_audioHandler as CrossMusicAudioHandler).setPlayer(_audioPlayer);
+    }
+  }
+
+  /// 获取音频处理器
+  AudioHandler? get audioHandler => _audioHandler;
 
   Future<void> playTrack(Track track) async {
     // 如果正在加载，先停止
@@ -31,6 +46,11 @@ class AudioPlayerService {
       
       // 设置新的音频URL
       await _audioPlayer.setUrl(track.audioUrl);
+      
+      // 更新音频处理器（用于状态栏显示）
+      if (_audioHandler != null && _audioHandler is CrossMusicAudioHandler) {
+        await (_audioHandler as CrossMusicAudioHandler).playTrack(track);
+      }
       
       // 开始播放
       await _audioPlayer.play();
@@ -57,6 +77,8 @@ class AudioPlayerService {
         return;
       }
       await _audioPlayer.play();
+      // 同步到音频处理器
+      await _audioHandler?.play();
     } catch (e) {
       // 忽略连接中断错误，这通常发生在快速切换歌曲时
       if (e.toString().contains('Connection aborted') || 
@@ -71,14 +93,20 @@ class AudioPlayerService {
 
   Future<void> pause() async {
     await _audioPlayer.pause();
+    // 同步到音频处理器
+    await _audioHandler?.pause();
   }
 
   Future<void> stop() async {
     await _audioPlayer.stop();
+    // 同步到音频处理器
+    await _audioHandler?.stop();
   }
 
   Future<void> seek(Duration position) async {
     await _audioPlayer.seek(position);
+    // 同步到音频处理器
+    await _audioHandler?.seek(position);
   }
 
   Future<void> setVolume(double volume) async {
@@ -95,6 +123,7 @@ class AudioPlayerService {
 
   void dispose() {
     _audioPlayer.dispose();
+    // 注意：audio_handler 会在应用关闭时自动处理
   }
 }
 

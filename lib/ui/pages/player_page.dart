@@ -5,12 +5,21 @@ import 'package:provider/provider.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/state/player_state.dart';
+import '../../core/services/api_service.dart';
 
 class PlayerPage extends StatefulWidget {
   const PlayerPage({super.key});
 
   @override
   State<PlayerPage> createState() => _PlayerPageState();
+}
+
+// 歌词行数据模型
+class _LyricLine {
+  final Duration time;
+  final String text;
+
+  _LyricLine({required this.time, required this.text});
 }
 
 class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateMixin {
@@ -23,6 +32,12 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   Color _dominantColor = const Color(0xFF1DB954);
   Color _secondaryColor = const Color(0xFF121212);
   String? _lastCoverUrl;
+  
+  // 歌词相关
+  final ApiService _apiService = ApiService();
+  List<_LyricLine> _parsedLyrics = [];
+  String? _currentLyricText;
+  String? _lastTrackId;
 
   @override
   void initState() {
@@ -31,6 +46,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       duration: const Duration(seconds: 20),
       vsync: this,
     );
+    _loadLyrics();
   }
 
   @override
@@ -82,6 +98,122 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     }
   }
 
+  // 解析 LRC 格式歌词
+  List<_LyricLine> _parseLyrics(String lyrics) {
+    final List<_LyricLine> result = [];
+    final lines = lyrics.split('\n');
+    
+    // LRC 时间标签正则: [mm:ss.xx] 或 [mm:ss:xx] 或 [mm:ss]
+    final timeRegex = RegExp(r'\[(\d{2}):(\d{2})([.:]\d{2,3})?\]');
+    
+    for (final line in lines) {
+      final matches = timeRegex.allMatches(line);
+      if (matches.isEmpty) continue;
+      
+      // 提取歌词文本（移除所有时间标签）
+      String text = line.replaceAll(timeRegex, '').trim();
+      if (text.isEmpty) continue;
+      
+      // 每个时间标签对应同一行歌词
+      for (final match in matches) {
+        final minutes = int.parse(match.group(1)!);
+        final seconds = int.parse(match.group(2)!);
+        int milliseconds = 0;
+        
+        if (match.group(3) != null) {
+          final msStr = match.group(3)!.substring(1); // 移除 . 或 :
+          if (msStr.length == 2) {
+            milliseconds = int.parse(msStr) * 10;
+          } else {
+            milliseconds = int.parse(msStr);
+          }
+        }
+        
+        result.add(_LyricLine(
+          time: Duration(minutes: minutes, seconds: seconds, milliseconds: milliseconds),
+          text: text,
+        ));
+      }
+    }
+    
+    // 按时间排序
+    result.sort((a, b) => a.time.compareTo(b.time));
+    return result;
+  }
+
+  // 根据播放位置获取当前歌词
+  String? _getCurrentLyric(Duration position) {
+    if (_parsedLyrics.isEmpty) return null;
+    
+    for (int i = _parsedLyrics.length - 1; i >= 0; i--) {
+      if (position >= _parsedLyrics[i].time) {
+        return _parsedLyrics[i].text;
+      }
+    }
+    return null;
+  }
+
+  // 加载歌词
+  Future<void> _loadLyrics() async {
+    final playerState = Provider.of<PlayerState>(context, listen: false);
+    final track = playerState.currentTrack;
+    
+    if (track == null) {
+      if (mounted) {
+        setState(() {
+          _parsedLyrics = [];
+          _currentLyricText = null;
+          _lastTrackId = null;
+        });
+      }
+      return;
+    }
+
+    // 如果歌曲没有变化，不重新加载
+    if (track.id == _lastTrackId && _parsedLyrics.isNotEmpty) {
+      return;
+    }
+
+    _lastTrackId = track.id;
+
+    try {
+      // 先尝试从本地缓存获取
+      var lyrics = await _apiService.getCachedLyrics(trackId: track.id);
+      
+      if (lyrics == null || lyrics.isEmpty) {
+        // 缓存中没有，尝试从服务器获取
+        lyrics = await _apiService.getLyrics(
+          artist: track.artist,
+          title: track.title,
+        );
+        
+        if (lyrics != null && lyrics.isNotEmpty) {
+          // 保存到本地缓存
+          await _apiService.saveLyrics(trackId: track.id, lyrics: lyrics);
+        }
+      }
+      
+      if (mounted) {
+        setState(() {
+          if (lyrics != null && lyrics.isNotEmpty) {
+            _parsedLyrics = _parseLyrics(lyrics);
+          } else {
+            _parsedLyrics = [];
+          }
+          _currentLyricText = null;
+        });
+      }
+    } catch (e) {
+      print('加载歌词失败: $e');
+      if (mounted) {
+        setState(() {
+          _parsedLyrics = [];
+          _currentLyricText = null;
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Consumer<PlayerState>(
@@ -92,6 +224,19 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _updateRotation(playerState);
           _extractColors(track?.coverUrl);
+          
+          // 如果歌曲变化，重新加载歌词
+          if (track?.id != _lastTrackId) {
+            _loadLyrics();
+          }
+          
+          // 更新当前歌词
+          final currentLyric = _getCurrentLyric(playerState.position);
+          if (currentLyric != _currentLyricText) {
+            setState(() {
+              _currentLyricText = currentLyric;
+            });
+          }
         });
 
         if (track == null) {
@@ -223,16 +368,91 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                           const SizedBox(height: 24),
                           // 控制按钮
                           _buildControlButtons(playerState),
+                          const SizedBox(height: 24),
                         ],
                       ),
                     ),
                   ),
+                  // 底部当前歌词显示
+                  _buildCurrentLyric(),
                 ],
               ),
             ],
           ),
         );
       },
+    );
+  }
+
+  // 构建当前歌词显示
+  Widget _buildCurrentLyric() {
+    if (_currentLyricText == null || _currentLyricText!.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.transparent,
+            Colors.black.withValues(alpha: 0.3),
+            Colors.black.withValues(alpha: 0.6),
+          ],
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // 歌词文本
+          Text(
+            _currentLyricText!,
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w500,
+              color: Colors.white,
+              shadows: [
+                Shadow(
+                  color: Colors.black54,
+                  blurRadius: 4,
+                ),
+              ],
+            ),
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 8),
+          // 点击查看完整歌词提示
+          GestureDetector(
+            onTap: () {
+              context.push('/lyrics');
+            },
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.lyrics_outlined,
+                  size: 14,
+                  color: Colors.grey[400],
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  '查看完整歌词',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Colors.grey[400],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -376,19 +596,6 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                 },
                               )
                             : _buildDefaultCover(),
-                      ),
-                    ),
-                    // 中心孔
-                    Container(
-                      width: 20,
-                      height: 20,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.grey[900],
-                        border: Border.all(
-                          color: Colors.grey[700]!,
-                          width: 2,
-                        ),
                       ),
                     ),
                   ],
