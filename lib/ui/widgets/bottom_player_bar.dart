@@ -1,17 +1,44 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import '../../core/state/player_state.dart';
 
 class BottomPlayerBar extends StatefulWidget {
-  const BottomPlayerBar({super.key});
+  const BottomPlayerBar({super.key, this.onCollapsedStateChanged});
+
+  final ValueChanged<bool>? onCollapsedStateChanged;
 
   @override
-  State<BottomPlayerBar> createState() => _BottomPlayerBarState();
+  State<BottomPlayerBar> createState() => BottomPlayerBarState();
 }
 
-class _BottomPlayerBarState extends State<BottomPlayerBar> {
+// 将状态类改为公开，以便从外部访问
+class BottomPlayerBarState extends State<BottomPlayerBar> {
   bool _isCollapsed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // 延迟到构建完成后调用，避免在构建过程中调用 setState
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      widget.onCollapsedStateChanged?.call(_isCollapsed);
+    });
+  }
+
+  void _updateCollapsedState(bool value) {
+    if (_isCollapsed != value) {
+      setState(() {
+        _isCollapsed = value;
+      });
+      widget.onCollapsedStateChanged?.call(_isCollapsed);
+    }
+  }
+
+  // 公开方法：展开播放栏
+  void expand() {
+    _updateCollapsedState(false);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -39,27 +66,9 @@ class _BottomPlayerBarState extends State<BottomPlayerBar> {
     );
   }
 
-  // 收起状态 - 迷你圆形碟片
+  // 收起状态 - 迷你圆形碟片（不占据空间）
   Widget _buildCollapsedBar(PlayerState playerState, double progress) {
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Padding(
-        padding: const EdgeInsets.only(right: 16, bottom: 8, top: 8),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: () {
-              setState(() => _isCollapsed = false);
-            },
-            child: _MiniDiscButton(
-              coverUrl: playerState.currentTrack?.coverUrl,
-              isPlaying: playerState.isPlaying,
-            ),
-          ),
-        ),
-      ),
-    );
+    return const SizedBox.shrink();
   }
 
   // 展开状态的完整播放栏
@@ -169,7 +178,7 @@ class _BottomPlayerBarState extends State<BottomPlayerBar> {
                       visualDensity: VisualDensity.compact,
                       tooltip: '收起',
                       onPressed: () {
-                        setState(() => _isCollapsed = true);
+                        _updateCollapsedState(true);
                       },
                     ),
                   ],
@@ -276,19 +285,23 @@ class _MiniDiscButtonState extends State<_MiniDiscButton>
                 width: 28,
                 height: 28,
                 child: widget.coverUrl != null
-                    ? Image.network(
-                        widget.coverUrl!,
+                    ? CachedNetworkImage(
+                        imageUrl: widget.coverUrl!,
                         fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) {
-                          return Container(
-                            color: Colors.grey[700],
-                            child: const Icon(
-                              Icons.music_note,
-                              color: Colors.white54,
-                              size: 16,
-                            ),
-                          );
-                        },
+                        placeholder: (context, url) => Container(
+                          color: Colors.grey[700],
+                          child: const Center(
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ),
+                        errorWidget: (context, url, error) => Container(
+                          color: Colors.grey[700],
+                          child: const Icon(
+                            Icons.music_note,
+                            color: Colors.white54,
+                            size: 16,
+                          ),
+                        ),
                       )
                     : Container(
                         color: Colors.grey[700],
@@ -378,16 +391,20 @@ class _AnimatedCoverState extends State<_AnimatedCover>
         ),
         child: ClipOval(
           child: widget.coverUrl != null
-              ? Image.network(
-                  widget.coverUrl!,
+              ? CachedNetworkImage(
+                  imageUrl: widget.coverUrl!,
                   fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) {
-                    return const Icon(
-                      Icons.music_note,
-                      color: Colors.white54,
-                      size: 24,
-                    );
-                  },
+                  placeholder: (context, url) => Container(
+                    color: Colors.grey[800],
+                    child: const Center(
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                  errorWidget: (context, url, error) => const Icon(
+                    Icons.music_note,
+                    color: Colors.white54,
+                    size: 24,
+                  ),
                 )
               : const Icon(
                   Icons.music_note,

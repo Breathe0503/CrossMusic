@@ -229,6 +229,8 @@ class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStat
   void _playTrack(Track track, int index) {
     final playerState = Provider.of<PlayerState>(context, listen: false);
     playerState.playTrack(track, queue: _songs);
+    // 跳转到播放页面
+    context.push('/player');
   }
 
   // ========== 播放全部 ==========

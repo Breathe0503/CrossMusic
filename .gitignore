@@ -3,6 +3,7 @@
 *.log
 *.pyc
 *.swp
+*.ps1
 .DS_Store
 .atom/
 .buildlog/
@@ -31,6 +32,7 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+devtools_options.yaml
 
 # Symbolication related
 app.*.symbols

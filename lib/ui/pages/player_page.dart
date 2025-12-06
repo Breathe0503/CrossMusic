@@ -5,7 +5,6 @@ import 'package:provider/provider.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/state/player_state.dart';
-import '../widgets/bottom_player_bar.dart';
 
 class PlayerPage extends StatefulWidget {
   const PlayerPage({super.key});
@@ -228,8 +227,6 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                       ),
                     ),
                   ),
-                  // 底部播放栏
-                  const BottomPlayerBar(),
                 ],
               ),
             ],

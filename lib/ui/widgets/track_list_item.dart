@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import '../../core/models/track.dart';
 
 class TrackListItem extends StatelessWidget {
@@ -30,15 +31,19 @@ class TrackListItem extends StatelessWidget {
         child: track.coverUrl != null
             ? ClipRRect(
                 borderRadius: BorderRadius.circular(4),
-                child: Image.network(
-                  track.coverUrl!,
+                child: CachedNetworkImage(
+                  imageUrl: track.coverUrl!,
                   fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) {
-                    return const Icon(
-                      Icons.music_note,
-                      color: Colors.white54,
-                    );
-                  },
+                  placeholder: (context, url) => Container(
+                    color: Colors.grey[800],
+                    child: const Center(
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                  errorWidget: (context, url, error) => const Icon(
+                    Icons.music_note,
+                    color: Colors.white54,
+                  ),
                 ),
               )
             : const Icon(

@@ -7,6 +7,7 @@ import '../models/playlist.dart';
 
 class ApiService {
   late Dio _dio;
+  late Dio _externalDio;  // 用于外部 API 请求
   
   // Navidrome 服务器配置（可通过SharedPreferences保存）
   String _serverUrl = '';
@@ -20,6 +21,11 @@ class ApiService {
   
   ApiService() {
     _dio = Dio();
+    _externalDio = Dio(BaseOptions(
+      connectTimeout: const Duration(seconds: 30),
+      receiveTimeout: const Duration(seconds: 30),
+      sendTimeout: const Duration(seconds: 30),
+    ));
     _configLoadingFuture = _loadConfig();
   }
   
@@ -610,129 +616,663 @@ class ApiService {
     }
   }
 
+  // 获取缓存的歌词
+  Future<String?> getCachedLyrics({required String trackId}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final lyrics = prefs.getString('lyrics_$trackId');
+      if (lyrics != null && lyrics.isNotEmpty) {
+        print('[歌词] 本地缓存: 找到歌词 (${lyrics.length} 字符)');
+        return lyrics;
+      }
+      print('[歌词] 本地缓存: 无缓存');
+      return null;
+    } catch (e) {
+      print('[歌词] 本地缓存: 读取错误 $e');
+      return null;
+    }
+  }
+
+  // 保存歌词到本地
+  Future<void> saveLyrics({required String trackId, required String lyrics}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('lyrics_$trackId', lyrics);
+      print('[歌词] 本地缓存: 已保存 (${lyrics.length} 字符)');
+    } catch (e) {
+      print('[歌词] 本地缓存: 保存错误 $e');
+    }
+  }
+
   // 获取歌词（从服务器）
   Future<String?> getLyrics({
     required String artist,
     required String title,
   }) async {
+    print('[歌词] 服务器: 搜索 "$title"');
     try {
       final response = await _request('getLyrics', params: {
-        'artist': artist,
         'title': title,
       });
       
       final lyricsData = response['lyrics'];
       if (lyricsData == null) {
+        print('[歌词] 服务器: 无歌词数据');
         return null;
       }
       
       // Subsonic API 返回的歌词可能是对象或字符串
+      String? rawLyrics;
       if (lyricsData is Map) {
-        return lyricsData['value'] as String?;
+        rawLyrics = lyricsData['value'] as String?;
+        print('[歌词] 服务器: 歌词类型 Map');
       } else if (lyricsData is String) {
-        return lyricsData;
+        rawLyrics = lyricsData;
+        print('[歌词] 服务器: 歌词类型 String');
       }
       
+      // 清理歌词格式
+      if (rawLyrics != null && rawLyrics.isNotEmpty) {
+        final cleaned = _cleanLyrics(rawLyrics);
+        print('[歌词] 服务器: 成功获取歌词 (${cleaned.length} 字符)');
+        return cleaned;
+      }
+      
+      print('[歌词] 服务器: 歌词为空');
       return null;
     } catch (e) {
-      // 如果获取失败，返回 null
+      print('[歌词] 服务器: 错误 $e');
       return null;
     }
   }
 
+  // Genius API 配置
+  static const String _geniusClientId = 'Fv0081cJRnKp4cW_EEoIhfA5Lr0PMWH3C_6MUmslLSwvZOlOPjVAg0Ri8dZJSXBR';
+  static const String _geniusClientSecret = 'tEIaGRJLqkGJt6ag432e-vkApyr77JGx7DVV6hW6VErJBE2QIIV7-wjocZb0WqeD';
+  
+  String? _geniusAccessToken;
+  DateTime? _geniusTokenExpiry;
+  
+  // 获取 Genius Access Token
+  Future<String?> _getGeniusAccessToken() async {
+    // 检查缓存的 token 是否有效
+    if (_geniusAccessToken != null && _geniusTokenExpiry != null) {
+      if (DateTime.now().isBefore(_geniusTokenExpiry!)) {
+        print('[歌词] Genius: 使用缓存的 token');
+        return _geniusAccessToken;
+      }
+    }
+    
+    // 尝试从 SharedPreferences 读取
+    final prefs = await SharedPreferences.getInstance();
+    final savedToken = prefs.getString('genius_access_token');
+    final savedExpiry = prefs.getInt('genius_token_expiry');
+    
+    if (savedToken != null && savedExpiry != null) {
+      final expiryTime = DateTime.fromMillisecondsSinceEpoch(savedExpiry);
+      if (DateTime.now().isBefore(expiryTime)) {
+        _geniusAccessToken = savedToken;
+        _geniusTokenExpiry = expiryTime;
+        print('[歌词] Genius: 从存储读取 token');
+        return _geniusAccessToken;
+      }
+    }
+    
+    // 需要获取新 token
+    print('[歌词] Genius: 获取新 token');
+    try {
+      final response = await _externalDio.post(
+        'https://api.genius.com/oauth/token',
+        data: {
+          'client_id': _geniusClientId,
+          'client_secret': _geniusClientSecret,
+          'grant_type': 'client_credentials',
+        },
+        options: Options(
+          contentType: Headers.formUrlEncodedContentType,
+        ),
+      );
+      
+      if (response.statusCode == 200) {
+        final data = response.data;
+        _geniusAccessToken = data['access_token'] as String?;
+        final expiresIn = data['expires_in'] as int? ?? 3600; // 默认 1 小时
+        _geniusTokenExpiry = DateTime.now().add(Duration(seconds: expiresIn - 60)); // 提前 60 秒过期
+        
+        // 保存到 SharedPreferences
+        await prefs.setString('genius_access_token', _geniusAccessToken!);
+        await prefs.setInt('genius_token_expiry', _geniusTokenExpiry!.millisecondsSinceEpoch);
+        
+        print('[歌词] Genius: 成功获取新 token，有效期 $expiresIn 秒');
+        return _geniusAccessToken;
+      }
+      
+      print('[歌词] Genius: 获取 token 失败 HTTP ${response.statusCode}');
+    } catch (e) {
+      print('[歌词] Genius: 获取 token 错误 $e');
+      
+      // 如果 OAuth 失败，使用 Client Access Token 作为后备
+      // 在 Genius 开发者控制台生成的 token 通常不会过期
+      _geniusAccessToken = _geniusClientSecret;
+      _geniusTokenExpiry = DateTime.now().add(const Duration(days: 365));
+      print('[歌词] Genius: 使用 Client Access Token 作为后备');
+      return _geniusAccessToken;
+    }
+    
+    return null;
+  }
+
   // 从网易云音乐搜索歌词
+  // 搜索网易云歌曲列表
+  Future<List<Map<String, dynamic>>> searchNeteaseSongs({
+    required String title,
+    int limit = 10,
+    int offset = 0,
+  }) async {
+    print('[歌词] 网易云: 搜索 "$title" (limit: $limit, offset: $offset)');
+    try {
+      // 清理歌曲名称（移除 [Live] 等后缀）
+      final cleanTitle = title.replaceAll(RegExp(r'\s*\[.*?\]\s*'), '').trim();
+      print('[歌词] 网易云: 清理后标题 "$cleanTitle"');
+      
+      // 搜索歌曲
+      final searchUrl = 'https://music.163.com/api/search/get';
+      final searchResponse = await _externalDio.post(
+        searchUrl,
+        data: 's=$cleanTitle&type=1&limit=$limit&offset=$offset',
+        options: Options(
+          contentType: Headers.formUrlEncodedContentType,
+          headers: {
+            'Referer': 'https://music.163.com/',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          },
+        ),
+      );
+      
+      if (searchResponse.statusCode != 200) {
+        print('[歌词] 网易云: 搜索失败 HTTP ${searchResponse.statusCode}');
+        return [];
+      }
+      
+      // 处理响应数据（可能是 String 或 Map）
+      var searchData = searchResponse.data;
+      if (searchData is String) {
+        searchData = json.decode(searchData);
+      }
+      
+      if (searchData == null || searchData['result'] == null) {
+        print('[歌词] 网易云: 搜索无结果');
+        return [];
+      }
+      
+      final result = searchData['result'];
+      if (result['songs'] == null) {
+        print('[歌词] 网易云: songs 字段为空');
+        return [];
+      }
+      
+      final songs = result['songs'] as List;
+      print('[歌词] 网易云: 找到 ${songs.length} 首歌曲');
+      
+      // 返回歌曲列表
+      return songs.cast<Map<String, dynamic>>();
+    } catch (e) {
+      print('[歌词] 网易云: 搜索错误 $e');
+      return [];
+    }
+  }
+  
+  // 根据歌曲ID获取网易云歌词
+  Future<String?> getNeteaseLyricsBySongId(int songId) async {
+    try {
+      print('[歌词] 网易云: 获取歌词 (ID: $songId)');
+      
+      // 获取歌词
+      final lyricsUrl = 'https://music.163.com/api/song/lyric?id=$songId&lv=1&tv=1';
+      final lyricsResponse = await _externalDio.get(
+        lyricsUrl,
+        options: Options(
+          headers: {
+            'Referer': 'https://music.163.com/',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          },
+        ),
+      );
+      
+      if (lyricsResponse.statusCode != 200) {
+        print('[歌词] 网易云: 获取歌词失败 HTTP ${lyricsResponse.statusCode}');
+        return null;
+      }
+      
+      // 处理响应数据（可能是 String 或 Map）
+      var lyricsData = lyricsResponse.data;
+      if (lyricsData is String) {
+        lyricsData = json.decode(lyricsData);
+      }
+      
+      if (lyricsData == null) {
+        print('[歌词] 网易云: 歌词数据为空');
+        return null;
+      }
+      
+      // 尝试获取 lrc（歌词）和 tlyric（翻译歌词）
+      String? lrcContent;
+      
+      // 优先使用 lrc.lyric
+      if (lyricsData['lrc'] != null && lyricsData['lrc']['lyric'] != null) {
+        lrcContent = lyricsData['lrc']['lyric'] as String?;
+        print('[歌词] 网易云: 使用 lrc.lyric');
+      }
+      // 如果没有，尝试 klyric（卡拉OK歌词，通常有时间）
+      else if (lyricsData['klyric'] != null && lyricsData['klyric']['lyric'] != null) {
+        lrcContent = lyricsData['klyric']['lyric'] as String?;
+        print('[歌词] 网易云: 使用 klyric.lyric');
+      }
+      // 最后尝试 tlyric（翻译歌词）
+      else if (lyricsData['tlyric'] != null && lyricsData['tlyric']['lyric'] != null) {
+        lrcContent = lyricsData['tlyric']['lyric'] as String?;
+        print('[歌词] 网易云: 使用 tlyric.lyric');
+      }
+      
+      if (lrcContent == null || lrcContent.isEmpty) {
+        print('[歌词] 网易云: 歌词内容为空');
+        return null;
+      }
+      
+      print('[歌词] 网易云: 成功获取歌词 (${lrcContent.length} 字符)');
+      
+      // 检查是否包含时间标签
+      final hasTimeTags = RegExp(r'\[\d{2}:\d{2}').hasMatch(lrcContent);
+      print('[歌词] 网易云: 是否包含时间标签: $hasTimeTags');
+      
+      // 返回原始 LRC 格式
+      return lrcContent.trim();
+    } catch (e) {
+      print('[歌词] 网易云: 获取歌词错误 $e');
+      return null;
+    }
+  }
+  
+  // 兼容旧方法：自动选择结果（优先选择歌手相同的）
   Future<String?> searchLyricsFromNetease({
     required String artist,
     required String title,
   }) async {
-    try {
-      // 搜索歌曲获取 ID
-      final searchUrl = 'https://music.163.com/api/search/get/web?csrf_token=&type=1&s=${Uri.encodeComponent('$title $artist')}&limit=1';
-      final searchResponse = await _dio.get(searchUrl);
-      
-      if (searchResponse.statusCode != 200) return null;
-      
-      final searchData = searchResponse.data;
-      if (searchData == null || searchData['result'] == null) return null;
-      
-      final songs = searchData['result']['songs'];
-      if (songs == null || songs.isEmpty) return null;
-      
-      final songId = songs[0]['id'];
-      if (songId == null) return null;
-      
-      // 获取歌词
-      final lyricsUrl = 'https://music.163.com/api/song/lyric?id=$songId&lv=1';
-      final lyricsResponse = await _dio.get(lyricsUrl);
-      
-      if (lyricsResponse.statusCode != 200) return null;
-      
-      final lyricsData = lyricsResponse.data;
-      if (lyricsData == null || lyricsData['lrc'] == null) return null;
-      
-      final lyric = lyricsData['lrc']['lyric'] as String?;
-      if (lyric == null || lyric.isEmpty) return null;
-      
-      // 清理歌词格式（移除时间标签）
-      return _cleanLyrics(lyric);
-    } catch (e) {
+    // 搜索更多结果以便匹配歌手
+    final songs = await searchNeteaseSongs(title: title, limit: 10);
+    if (songs.isEmpty) {
       return null;
     }
+    
+    // 解析原始艺术家名称（可能包含多个艺术家）
+    final originalArtists = _parseArtists(artist);
+    print('[歌词] 网易云: 原始艺术家: $originalArtists');
+    
+    // 优先查找歌手匹配的歌曲
+    Map<String, dynamic>? selectedSong;
+    
+    // 精确匹配
+    for (final song in songs) {
+      final songArtists = _getSongArtists(song);
+      if (_hasMatchingArtist(originalArtists, songArtists, exact: true)) {
+        selectedSong = song;
+        print('[歌词] 网易云: 找到歌手精确匹配的歌曲 "${song['name']}" - $songArtists');
+        break;
+      }
+    }
+    
+    // 如果没有精确匹配，尝试模糊匹配（包含关系）
+    if (selectedSong == null) {
+      for (final song in songs) {
+        final songArtists = _getSongArtists(song);
+        if (_hasMatchingArtist(originalArtists, songArtists, exact: false)) {
+          selectedSong = song;
+          print('[歌词] 网易云: 找到歌手模糊匹配的歌曲 "${song['name']}" - $songArtists');
+          break;
+        }
+      }
+    }
+    
+    // 如果还是没有匹配，使用第一个结果
+    selectedSong ??= songs[0];
+    final songArtists = _getSongArtists(selectedSong);
+    print('[歌词] 网易云: 使用歌曲 "${selectedSong['name']}" - $songArtists');
+    
+    final songId = selectedSong['id'] as int;
+    return await getNeteaseLyricsBySongId(songId);
+  }
+  
+  // 解析艺术家名称列表（处理多个艺术家的情况）
+  List<String> _parseArtists(String artistStr) {
+    return artistStr
+        .split(RegExp(r'[&,，、/]'))
+        .map((name) => _cleanArtistName(name))
+        .where((name) => name.isNotEmpty)
+        .toList();
+  }
+  
+  // 获取歌曲的艺术家列表
+  List<String> _getSongArtists(Map<String, dynamic> song) {
+    final artists = song['artists'] as List?;
+    if (artists == null || artists.isEmpty) {
+      return [];
+    }
+    return artists
+        .map((artistData) {
+          final name = (artistData as Map<String, dynamic>)['name'] as String? ?? '';
+          return _cleanArtistName(name);
+        })
+        .where((name) => name.isNotEmpty)
+        .toList();
+  }
+  
+  // 检查是否有匹配的艺术家
+  bool _hasMatchingArtist(List<String> originalArtists, List<String> songArtists, {required bool exact}) {
+    for (final originalArtist in originalArtists) {
+      for (final songArtist in songArtists) {
+        if (exact) {
+          if (originalArtist == songArtist) {
+            return true;
+          }
+        } else {
+          // 模糊匹配：检查是否包含
+          if (originalArtist.contains(songArtist) || songArtist.contains(originalArtist)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+  
+  // 清理艺术家名称用于匹配（移除常见后缀和符号）
+  String _cleanArtistName(String name) {
+    return name
+        .replaceAll(RegExp(r'\s*\(.*?\)\s*'), '')  // 移除括号内容
+        .replaceAll(RegExp(r'\s*\[.*?\]\s*'), '')  // 移除方括号内容
+        .trim()
+        .toLowerCase();
   }
 
-  // 从 QQ 音乐搜索歌词
-  Future<String?> searchLyricsFromQQ({
+  // 从歌词迷搜索歌词（备用方案）
+  Future<String?> searchLyricsFromGecimi({
     required String artist,
     required String title,
   }) async {
+    print('[歌词] 歌词迷: 搜索 "$title"');
     try {
-      // QQ 音乐搜索 API
-      final searchUrl = 'https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=${Uri.encodeComponent('$title $artist')}&format=json&n=1';
-      final searchResponse = await _dio.get(searchUrl);
+      // 清理歌曲名称
+      final cleanTitle = title.replaceAll(RegExp(r'\s*\[.*?\]\s*'), '').trim();
+      // 歌词迷 API - 只使用歌曲名称搜索
+      final url = 'https://gecimi.com/api/lyric/$cleanTitle';
+      print('[歌词] 歌词迷: 请求 $url');
+      final response = await _externalDio.get(url);
       
-      if (searchResponse.statusCode != 200) return null;
+      if (response.statusCode != 200) {
+        print('[歌词] 歌词迷: HTTP ${response.statusCode}');
+        return null;
+      }
       
-      final searchData = searchResponse.data;
-      if (searchData == null || searchData['data'] == null) return null;
+      final data = response.data;
+      if (data == null || data['result'] == null) {
+        print('[歌词] 歌词迷: 无结果');
+        return null;
+      }
       
-      final songs = searchData['data']['song']?['list'];
-      if (songs == null || songs.isEmpty) return null;
+      final results = data['result'] as List?;
+      if (results == null || results.isEmpty) {
+        print('[歌词] 歌词迷: 结果为空');
+        return null;
+      }
       
-      final songMid = songs[0]['songmid'];
-      if (songMid == null) return null;
+      print('[歌词] 歌词迷: 找到 ${results.length} 个结果');
       
-      // 获取歌词
-      final lyricsUrl = 'https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=$songMid&format=json&nobase64=1';
-      final lyricsResponse = await _dio.get(
-        lyricsUrl,
-        options: Options(headers: {'Referer': 'https://y.qq.com/'}),
-      );
+      // 获取第一个结果的歌词
+      final lrcUrl = results[0]['lrc'] as String?;
+      if (lrcUrl == null) {
+        print('[歌词] 歌词迷: 无 LRC 链接');
+        return null;
+      }
       
-      if (lyricsResponse.statusCode != 200) return null;
+      print('[歌词] 歌词迷: 下载 LRC $lrcUrl');
+      // 下载 LRC 文件
+      final lrcResponse = await _externalDio.get(lrcUrl);
+      if (lrcResponse.statusCode != 200) {
+        print('[歌词] 歌词迷: LRC 下载失败 ${lrcResponse.statusCode}');
+        return null;
+      }
       
-      final lyricsData = lyricsResponse.data;
-      if (lyricsData == null || lyricsData['lyric'] == null) return null;
+      final lrcContent = lrcResponse.data as String?;
+      if (lrcContent == null || lrcContent.isEmpty) {
+        print('[歌词] 歌词迷: LRC 内容为空');
+        return null;
+      }
       
-      final lyric = lyricsData['lyric'] as String?;
-      if (lyric == null || lyric.isEmpty) return null;
-      
-      return _cleanLyrics(lyric);
+      print('[歌词] 歌词迷: 成功获取歌词 (${lrcContent.length} 字符)');
+      return _cleanLyrics(lrcContent);
     } catch (e) {
+      print('[歌词] 歌词迷: 错误 $e');
       return null;
     }
   }
 
-  // 清理歌词格式（移除时间标签）
+  // 从 Genius 搜索歌词
+  Future<String?> searchLyricsFromGenius({
+    required String artist,
+    required String title,
+  }) async {
+    print('[歌词] Genius: 搜索 "$title"');
+    try {
+      // 获取有效的 access token
+      final accessToken = await _getGeniusAccessToken();
+      if (accessToken == null) {
+        print('[歌词] Genius: 无法获取 access token');
+        return null;
+      }
+      
+      // 搜索歌曲 - 只使用歌曲名称
+      final query = Uri.encodeComponent(title);
+      final searchUrl = 'https://api.genius.com/search?q=$query';
+      print('[歌词] Genius: 搜索 API $searchUrl');
+      
+      final searchResponse = await _externalDio.get(
+        searchUrl,
+        options: Options(
+          headers: {'Authorization': 'Bearer $accessToken'},
+        ),
+      );
+      
+      if (searchResponse.statusCode != 200) {
+        print('[歌词] Genius: 搜索失败 HTTP ${searchResponse.statusCode}');
+        return null;
+      }
+      
+      final searchData = searchResponse.data;
+      if (searchData == null || searchData['response'] == null) {
+        print('[歌词] Genius: 搜索响应为空');
+        return null;
+      }
+      
+      final hits = searchData['response']['hits'] as List?;
+      if (hits == null || hits.isEmpty) {
+        print('[歌词] Genius: 无搜索结果');
+        return null;
+      }
+      
+      print('[歌词] Genius: 找到 ${hits.length} 个结果');
+      
+      // 获取第一个结果的歌词页面 URL
+      final songPath = hits[0]['result']?['path'] as String?;
+      final songTitle = hits[0]['result']?['title'] as String?;
+      print('[歌词] Genius: 第一个结果: $songTitle, path: $songPath');
+      
+      if (songPath == null) {
+        print('[歌词] Genius: 无歌词页面路径');
+        return null;
+      }
+      
+      // 从 Genius 网页获取歌词
+      final lyricsUrl = 'https://genius.com$songPath';
+      print('[歌词] Genius: 获取歌词页面 $lyricsUrl');
+      
+      final pageResponse = await _externalDio.get(
+        lyricsUrl,
+        options: Options(
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          },
+        ),
+      );
+      
+      if (pageResponse.statusCode != 200) {
+        print('[歌词] Genius: 页面获取失败 HTTP ${pageResponse.statusCode}');
+        return null;
+      }
+      
+      final html = pageResponse.data as String;
+      print('[歌词] Genius: 页面大小 ${html.length} 字符');
+      
+      // 提取歌词内容
+      final lyrics = _extractLyricsFromGeniusHtml(html);
+      if (lyrics != null && lyrics.isNotEmpty) {
+        print('[歌词] Genius: 成功提取歌词 (${lyrics.length} 字符)');
+      } else {
+        print('[歌词] Genius: 歌词提取失败');
+      }
+      return lyrics;
+    } catch (e) {
+      print('[歌词] Genius: 错误 $e');
+      return null;
+    }
+  }
+
+  // 从 Genius HTML 页面提取歌词
+  String? _extractLyricsFromGeniusHtml(String html) {
+    try {
+      // 方法1: 查找 data-lyrics-container="true"
+      print('[歌词] Genius 解析: 尝试方法1 (data-lyrics-container)');
+      var lyricsPattern = RegExp(
+        r'data-lyrics-container="true"[^>]*>([\s\S]*?)</div>',
+        multiLine: true,
+      );
+      var matches = lyricsPattern.allMatches(html).toList();
+      print('[歌词] Genius 解析: 方法1 匹配 ${matches.length} 个');
+      
+      if (matches.isNotEmpty) {
+        final lyricsHtml = matches.map((m) => m.group(1) ?? '').join('\n');
+        final cleaned = _cleanHtmlLyrics(lyricsHtml);
+        if (cleaned.isNotEmpty) {
+          print('[歌词] Genius 解析: 方法1 成功');
+          return cleaned;
+        }
+      }
+      
+      // 方法2: 查找 Lyrics__Container 类
+      print('[歌词] Genius 解析: 尝试方法2 (Lyrics__Container)');
+      lyricsPattern = RegExp(
+        r'class="[^"]*Lyrics__Container[^"]*"[^>]*>([\s\S]*?)</div>',
+        multiLine: true,
+      );
+      matches = lyricsPattern.allMatches(html).toList();
+      print('[歌词] Genius 解析: 方法2 匹配 ${matches.length} 个');
+      
+      if (matches.isNotEmpty) {
+        final lyricsHtml = matches.map((m) => m.group(1) ?? '').join('\n');
+        final cleaned = _cleanHtmlLyrics(lyricsHtml);
+        if (cleaned.isNotEmpty) {
+          print('[歌词] Genius 解析: 方法2 成功');
+          return cleaned;
+        }
+      }
+      
+      // 方法3: 查找 lyrics 相关的 JSON 数据
+      print('[歌词] Genius 解析: 尝试方法3 (JSON lyrics)');
+      final jsonPattern = RegExp(r'"lyrics":\s*\{[^}]*"plain":\s*"([^"]+)"');
+      final jsonMatch = jsonPattern.firstMatch(html);
+      if (jsonMatch != null) {
+        var lyrics = jsonMatch.group(1) ?? '';
+        lyrics = lyrics.replaceAll('\\n', '\n').replaceAll('\\r', '');
+        if (lyrics.isNotEmpty) {
+          print('[歌词] Genius 解析: 方法3 成功');
+          return lyrics;
+        }
+      }
+      print('[歌词] Genius 解析: 方法3 无匹配');
+      
+      // 方法4: 查找歌词区域的所有文本
+      print('[歌词] Genius 解析: 尝试方法4 (lyrics div)');
+      final sectionPattern = RegExp(
+        r'<div[^>]*class="[^"]*lyrics[^"]*"[^>]*>([\s\S]*?)</div>',
+        caseSensitive: false,
+        multiLine: true,
+      );
+      matches = sectionPattern.allMatches(html).toList();
+      print('[歌词] Genius 解析: 方法4 匹配 ${matches.length} 个');
+      
+      if (matches.isNotEmpty) {
+        final lyricsHtml = matches.map((m) => m.group(1) ?? '').join('\n');
+        final cleaned = _cleanHtmlLyrics(lyricsHtml);
+        if (cleaned.isNotEmpty) {
+          print('[歌词] Genius 解析: 方法4 成功');
+          return cleaned;
+        }
+      }
+      
+      print('[歌词] Genius 解析: 所有方法都失败');
+      return null;
+    } catch (e) {
+      print('[歌词] Genius 解析: 错误 $e');
+      return null;
+    }
+  }
+
+  // 清理 HTML 歌词
+  String _cleanHtmlLyrics(String html) {
+    // 移除 HTML 标签，保留换行
+    var text = html
+        .replaceAll(RegExp(r'<br\s*/?>'), '\n')
+        .replaceAll(RegExp(r'<[^>]+>'), '')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#x27;', "'")
+        .replaceAll('&nbsp;', ' ');
+    
+    // 清理多余空白
+    final lines = text.split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+    
+    return lines.join('\n');
+  }
+
+  // 清理歌词格式（移除时间标签和元数据标签）
   String _cleanLyrics(String lyrics) {
-    // 移除时间标签 [00:00.00]
-    final cleanedLyrics = lyrics
-        .replaceAll(RegExp(r'\[\d{2}:\d{2}\.\d{2,3}\]'), '')
-        .replaceAll(RegExp(r'\[\d{2}:\d{2}\]'), '')
-        .split('\n')
-        .where((line) => line.trim().isNotEmpty)
-        .where((line) => !line.startsWith('['))  // 移除其他标签行
-        .join('\n');
-    return cleanedLyrics.trim();
+    final lines = lyrics.split('\n');
+    final cleanedLines = <String>[];
+    
+    for (var line in lines) {
+      // 移除时间标签 [00:00.00] 或 [00:00]
+      var cleanedLine = line
+          .replaceAll(RegExp(r'\[\d{2}:\d{2}\.\d{2,3}\]'), '')
+          .replaceAll(RegExp(r'\[\d{2}:\d{2}\]'), '')
+          .trim();
+      
+      // 跳过空行
+      if (cleanedLine.isEmpty) continue;
+      
+      // 跳过元数据标签行 [ti:] [ar:] [al:] [by:] [offset:] 等
+      if (RegExp(r'^\[[\w]+:.*\]$').hasMatch(cleanedLine)) continue;
+      
+      // 跳过只包含标签的行
+      if (cleanedLine.startsWith('[') && cleanedLine.endsWith(']')) continue;
+      
+      cleanedLines.add(cleanedLine);
+    }
+    
+    return cleanedLines.join('\n').trim();
   }
 
 }

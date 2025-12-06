@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import '../../core/models/playlist.dart';
 
 class PlaylistCard extends StatelessWidget {
@@ -26,12 +27,16 @@ class PlaylistCard extends StatelessWidget {
               ),
               clipBehavior: Clip.antiAlias,
               child: playlist.coverUrl != null
-                  ? Image.network(
-                      playlist.coverUrl!,
+                  ? CachedNetworkImage(
+                      imageUrl: playlist.coverUrl!,
                       fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) {
-                        return _buildDefaultCover();
-                      },
+                      placeholder: (context, url) => Container(
+                        color: Colors.grey[800],
+                        child: const Center(
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                      errorWidget: (context, url, error) => _buildDefaultCover(),
                     )
                   : _buildDefaultCover(),
             ),
