@@ -3,13 +3,16 @@
 *.log
 *.pyc
 *.swp
-*.ps1
 .DS_Store
 .atom/
 .buildlog/
 .history
 .svn/
 migrate_working_dir/
+Thumbs.db
+
+# PowerShell scripts (保留项目脚本)
+# *.ps1  # 注释掉，保留 run_flutter.ps1 和 setup_android_env.ps1
 
 # IntelliJ related
 *.iml
@@ -22,6 +25,11 @@ migrate_working_dir/
 # is commented out by default.
 #.vscode/
 
+# Cursor IDE
+# 忽略 Cursor 的临时文件和缓存，但保留规则文件
+.cursor/*
+!.cursor/rules/
+
 # Flutter/Dart/Pub related
 **/doc/api/
 **/ios/Flutter/.last_build_id
@@ -33,6 +41,17 @@ migrate_working_dir/
 .pub/
 /build/
 devtools_options.yaml
+*.g.dart
+*.freezed.dart
+*.config.dart
+
+# 配置文件（这些应该被提交，明确列出避免被误忽略）
+!analysis_options.yaml
+!pubspec.yaml
+!pubspec.lock
+!.gitignore
+!README.md
+!CHANGELOG.md
 
 # Symbolication related
 app.*.symbols
@@ -85,6 +104,33 @@ app.*.map.json
 **/android/**/GeneratedPluginRegistrant.java
 **/android/key.properties
 *.jks
+*.keystore
+**/android/**/*.iml
+**/android/.idea/
+**/android/app/release/
+**/android/app/debug/
+**/android/app/profile/
+
+# Windows related
+*.lnk
+Desktop.ini
+$RECYCLE.BIN/
+
+# macOS related
+.AppleDouble
+.LSOverride
+Icon
+._*
+
+# Linux related
+*~
+.directory
+.Trash-*
+
+# Project specific
+# 保留项目脚本文件
+!run_flutter.ps1
+!setup_android_env.ps1
 
 # Exceptions to above rules.
 !/packages/flutter_tools/test/data/dart_dependencies_test/**/.packages

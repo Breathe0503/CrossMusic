@@ -5,10 +5,13 @@
 ## 📱 功能特性
 
 - ✅ 音乐播放（播放/暂停/上一首/下一首）
+- ✅ 播放模式（顺序播放/列表循环/单曲循环/随机播放）
 - ✅ 歌单浏览
 - ✅ 搜索功能
 - ✅ 播放队列管理
 - ✅ 最近播放记录
+- ✅ 歌词显示（实时歌词、完整歌词页面）
+- ✅ Android 状态栏媒体控制
 - ✅ 现代化 UI 设计（参考 Spotify 风格）
 
 ## 🚀 环境要求
@@ -155,33 +158,42 @@ flutter build ios --release
 - **Flutter** - 跨平台 UI 框架
 - **Provider** - 状态管理
 - **just_audio** - 音频播放
+- **audio_service** - Android 媒体会话控制
 - **go_router** - 路由管理
 - **http/dio** - 网络请求
+- **cached_network_image** - 图片缓存
+- **palette_generator** - 颜色提取
 
 ## 📝 开发说明
 
-### 当前状态
+### 当前版本：v1.1.0
 
-项目已包含基础架构和 UI 框架，使用模拟数据进行开发。
+项目已实现完整的音乐播放功能，包括：
+- ✅ 完整的播放控制（播放/暂停/上一首/下一首）
+- ✅ 多种播放模式支持（顺序/循环/随机）
+- ✅ 播放队列管理
+- ✅ 歌词显示功能（实时歌词、完整歌词页面）
+- ✅ Android 状态栏媒体控制
+- ✅ 与 Navidrome 服务器集成
 
 ### 下一步开发
 
-1. **连接后端 API**
-   - 修改 `lib/core/services/api_service.dart`
-   - 将 `baseUrl` 替换为实际后端地址
-   - 实现真实的 API 调用
-
-2. **添加更多功能**
+1. **功能增强**
    - 用户登录/注册
    - 收藏功能
    - 播放历史持久化
-   - 歌词显示
    - 下载功能
+   - 播放列表创建和管理
 
-3. **优化体验**
+2. **体验优化**
    - 添加加载动画
    - 错误处理优化
    - 离线缓存
+   - 性能优化
+
+3. **平台支持**
+   - iOS 平台优化
+   - Windows 平台支持
 
 ## 🐛 常见问题
 
@@ -207,6 +219,18 @@ flutter build ios --release
   export PUB_HOSTED_URL=https://pub.flutter-io.cn
   export FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn
   ```
+
+## 📋 更新日志
+
+详细的版本更新记录请查看 [CHANGELOG.md](CHANGELOG.md)
+
+### 最新版本 v1.1.0
+
+- ✨ 新增 Android 状态栏媒体控制
+- ✨ 新增播放器页面实时歌词显示
+- 🐛 修复浮动播放栏重叠问题
+- 🐛 修复随机播放模式问题
+- 🎨 优化 UI 界面（移除碟片中心圆）
 
 ## 📄 许可证
 
