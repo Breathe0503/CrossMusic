@@ -36,6 +36,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _usernameController.text = prefs.getString('navidrome_username') ?? '';
       _passwordController.text = prefs.getString('navidrome_password') ?? '';
     });
+    
   }
 
   Future<void> _testConnection() async {
@@ -155,6 +156,7 @@ class _SettingsPageState extends State<SettingsPage> {
       context.go('/login');
     }
   }
+
 
   @override
   void dispose() {
@@ -307,6 +309,7 @@ class _SettingsPageState extends State<SettingsPage> {
               style: ElevatedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 backgroundColor: Theme.of(context).colorScheme.primary,
+                foregroundColor: Theme.of(context).colorScheme.onPrimary,
               ),
             ),
             const SizedBox(height: 16),
@@ -349,6 +352,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
             ),
+            const SizedBox(height: 32),
+            
           ],
         ),
       ),

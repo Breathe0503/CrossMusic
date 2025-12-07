@@ -164,6 +164,7 @@ class ApiService {
     final channelCount = (song['channelCount'] as num?)?.toInt();
     final suffix = song['suffix'] as String?;
     final size = (song['size'] as num?)?.toInt();
+    final path = song['path'] as String?;
     
     // 构建流媒体URL
     final streamUrl = _buildStreamUrl(id);
@@ -188,6 +189,7 @@ class ApiService {
       channelCount: channelCount,
       suffix: suffix,
       size: size,
+      path: path,
     );
   }
   
@@ -644,6 +646,20 @@ class ApiService {
     }
   }
 
+
+  // 获取所有缓存的歌词 ID 列表
+  Future<List<String>> getAllCachedLyricsIds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final keys = prefs.getKeys();
+      final lyricsKeys = keys.where((key) => key.startsWith('lyrics_')).toList();
+      return lyricsKeys.map((key) => key.substring(7)).toList(); // 移除 'lyrics_' 前缀
+    } catch (e) {
+      print('[歌词] 获取缓存列表错误: $e');
+      return [];
+    }
+  }
+
   // 获取歌词（从服务器）
   Future<String?> getLyrics({
     required String artist,
@@ -664,11 +680,22 @@ class ApiService {
       // Subsonic API 返回的歌词可能是对象或字符串
       String? rawLyrics;
       if (lyricsData is Map) {
-        rawLyrics = lyricsData['value'] as String?;
-        print('[歌词] 服务器: 歌词类型 Map');
+        print('[歌词] 服务器: 歌词类型 Map, 字段: ${lyricsData.keys.toList()}');
+        // 尝试多个可能的字段名
+        rawLyrics = lyricsData['value'] as String? ??
+                    lyricsData['text'] as String? ??
+                    lyricsData['lyrics'] as String? ??
+                    lyricsData['content'] as String?;
+        
+        // 如果所有字段都为空，打印 Map 内容用于调试
+        if (rawLyrics == null || rawLyrics.isEmpty) {
+          print('[歌词] 服务器: Map 中未找到歌词字段，Map 内容: $lyricsData');
+        }
       } else if (lyricsData is String) {
         rawLyrics = lyricsData;
         print('[歌词] 服务器: 歌词类型 String');
+      } else {
+        print('[歌词] 服务器: 歌词类型未知: ${lyricsData.runtimeType}');
       }
       
       // 清理歌词格式

@@ -27,6 +27,10 @@ class PlayerState extends ChangeNotifier {
   Duration _position = Duration.zero;
   Duration? _duration;
   int? _lastPositionUpdateMs;  // 用于节流位置更新
+  
+  // 防止并发调用 playTrack
+  bool _isPlayingTrack = false;
+  String? _loadingTrackId;  // 当前正在加载的歌曲ID
 
   PlayerState(this._audioPlayerService) {
     _initListeners();
@@ -91,19 +95,22 @@ class PlayerState extends ChangeNotifier {
     
     // 使用 Future.microtask 确保在下一帧执行，避免在构建过程中调用 setState
     Future.microtask(() async {
+      // 保存当前队列，确保自动切换时使用正确的队列
+      final currentQueue = _originalQueue.isNotEmpty ? _originalQueue : _queue;
+      
       switch (_playMode) {
         case PlayMode.repeatOne:
           // 单曲循环：重新播放当前歌曲
-          await playTrack(_currentTrack!, queue: _originalQueue.isNotEmpty ? _originalQueue : _queue);
+          await playTrack(_currentTrack!, queue: currentQueue);
           break;
         case PlayMode.repeatAll:
           // 列表循环：播放下一首（会自动循环）
-          await playNext();
+          await playNext(queue: currentQueue);
           break;
         case PlayMode.sequence:
           // 顺序播放：播放下一首（如果还有）
           if (_currentIndex < _queue.length - 1) {
-            await playNext();
+            await playNext(queue: currentQueue);
           } else {
             // 最后一首播放完成，停止播放
             _audioPlayerService.stop();
@@ -113,7 +120,7 @@ class PlayerState extends ChangeNotifier {
           break;
         case PlayMode.shuffle:
           // 随机播放：播放下一首（会自动循环）
-          await playNext();
+          await playNext(queue: currentQueue);
           break;
       }
     });
@@ -140,8 +147,13 @@ class PlayerState extends ChangeNotifier {
   }
 
   Future<void> playTrack(Track track, {List<Track>? queue}) async {
+    // 防止并发调用：如果正在播放其他歌曲，等待完成
+    while (_isPlayingTrack && _loadingTrackId != track.id) {
+      await Future.delayed(const Duration(milliseconds: 50));
+    }
+    
     // 如果当前正在播放的就是这首歌曲，只更新队列（如果需要），不重新播放
-    if (_currentTrack?.id == track.id) {
+    if (_currentTrack?.id == track.id && !_isPlayingTrack) {
       if (queue != null) {
         _originalQueue = List.from(queue);
         if (_playMode == PlayMode.shuffle) {
@@ -165,52 +177,105 @@ class PlayerState extends ChangeNotifier {
       return;
     }
     
-    // 重置进度条位置，避免显示上一首的进度
-    _position = Duration.zero;
-    _duration = null;
+    // 设置加载标志
+    _isPlayingTrack = true;
+    _loadingTrackId = track.id;
     
-    _currentTrack = track;
-    if (queue != null) {
-      _originalQueue = List.from(queue);
-      if (_playMode == PlayMode.shuffle) {
-        _queue = List.from(queue)..shuffle();
-        // 将当前歌曲移到第一位
-        _queue.remove(track);
-        _queue.insert(0, track);
-        _currentIndex = 0;
-      } else {
-        _queue = List.from(queue);
-        _currentIndex = queue.indexWhere((t) => t.id == track.id);
-        if (_currentIndex == -1) {
-          _currentIndex = 0;
-        }
-      }
-    } else {
-      // 如果没有传入 queue，只更新当前索引（如果当前歌曲在队列中）
-      if (_queue.isNotEmpty) {
-        final index = _queue.indexWhere((t) => t.id == track.id);
-        if (index != -1) {
-          _currentIndex = index;
-        }
-      }
-    }
-    
-    // 先通知监听者更新UI（包括进度条重置）
-    notifyListeners();
+    // 保存之前的歌曲，用于错误回滚（必须在 try 块外定义）
+    final previousTrack = _currentTrack;
     
     try {
+      // 更新队列信息（在播放前更新，这样UI可以立即显示新歌曲信息）
+      if (queue != null) {
+        _originalQueue = List.from(queue);
+        if (_playMode == PlayMode.shuffle) {
+          _queue = List.from(queue)..shuffle();
+          // 将当前歌曲移到第一位
+          _queue.remove(track);
+          _queue.insert(0, track);
+          _currentIndex = 0;
+        } else {
+          _queue = List.from(queue);
+          _currentIndex = queue.indexWhere((t) => t.id == track.id);
+          if (_currentIndex == -1) {
+            _currentIndex = 0;
+          }
+        }
+      } else {
+        // 如果没有传入 queue，只更新当前索引（如果当前歌曲在队列中）
+        if (_queue.isNotEmpty) {
+          final index = _queue.indexWhere((t) => t.id == track.id);
+          if (index != -1) {
+            _currentIndex = index;
+          }
+        }
+      }
+      
+      // 重置进度条位置，避免显示上一首的进度
+      _position = Duration.zero;
+      _duration = null;
+      
+      // 只有在开始播放前才更新当前歌曲（这样UI可以立即显示）
+      // 但我们需要验证播放器实际加载的是正确的歌曲
+      _currentTrack = track;
+      
+      // 先通知监听者更新UI（包括进度条重置和新歌曲信息）
+      notifyListeners();
+      
+      // 调用播放器服务加载并播放
       await _audioPlayerService.playTrack(track);
-      // 播放成功后，确保播放状态正确
-      _isPlaying = true;
-      notifyListeners();
+      
+      // 验证播放器实际加载的歌曲是否匹配
+      // 通过检查播放器的 duration 是否已更新来判断
+      await Future.delayed(const Duration(milliseconds: 300));
+      final actualDuration = _audioPlayerService.duration;
+      
+      // 如果播放器成功加载，确保状态正确
+      if (actualDuration != null && actualDuration > Duration.zero) {
+        // 播放成功，确保播放状态正确
+        _isPlaying = true;
+        _loadingTrackId = null;
+        notifyListeners();
+      } else {
+        // 如果播放器没有正确加载，可能是加载失败或被中断
+        // 检查是否应该回滚状态
+        if (_loadingTrackId != track.id) {
+          // 如果加载的歌曲ID已经改变，说明被新的播放请求中断
+          // 不更新状态，让新的播放请求处理
+          _isPlayingTrack = false;
+          return;
+        }
+        // 否则保持当前状态，等待播放器加载完成
+        _isPlaying = true;
+        _loadingTrackId = null;
+        notifyListeners();
+      }
     } catch (e) {
-      // 播放失败时，重置状态
-      _isPlaying = false;
-      notifyListeners();
+      // 播放失败时，检查是否应该回滚状态
+      if (_loadingTrackId == track.id) {
+        // 只有当前加载的歌曲失败时才回滚
+        _isPlaying = false;
+        // 如果播放失败，回滚到之前的歌曲（如果存在）
+        if (e.toString().contains('Loading interrupted') ||
+            e.toString().contains('Connection aborted')) {
+          // 如果是加载中断，可能是被新请求中断，不回滚
+          // 检查是否有新的加载请求
+          if (_loadingTrackId == track.id) {
+            _currentTrack = previousTrack;
+          }
+        } else {
+          // 其他错误，回滚状态
+          _currentTrack = previousTrack;
+        }
+        notifyListeners();
+      }
+      _loadingTrackId = null;
       // 忽略加载中断错误
       if (!e.toString().contains('Loading interrupted')) {
         rethrow;
       }
+    } finally {
+      _isPlayingTrack = false;
     }
   }
 
@@ -231,8 +296,7 @@ class PlayerState extends ChangeNotifier {
         // 如果播放失败，尝试重新加载并播放当前歌曲
         if (e.toString().contains('Connection aborted') || 
             e.toString().contains('Loading interrupted')) {
-          print('播放中断，重新加载: $e');
-          // 重新加载当前歌曲
+          // 这是快速切换歌曲时的正常行为，重新加载当前歌曲
           await playTrack(_currentTrack!, queue: _originalQueue.isNotEmpty ? _originalQueue : _queue);
         } else {
           _isPlaying = false;
@@ -259,13 +323,21 @@ class PlayerState extends ChangeNotifier {
     await _audioPlayerService.seek(position);
   }
 
-  Future<void> playNext() async {
-    if (_queue.isEmpty || _currentIndex == -1) return;
+  Future<void> playNext({List<Track>? queue}) async {
+    // 使用传入的队列或当前队列
+    final targetQueue = queue ?? (_originalQueue.isNotEmpty ? _originalQueue : _queue);
+    
+    if (targetQueue.isEmpty) return;
+    
+    // 如果当前索引无效，使用0
+    if (_currentIndex == -1 && targetQueue.isNotEmpty) {
+      _currentIndex = 0;
+    }
     
     // 单曲循环：重新播放当前歌曲
     if (_playMode == PlayMode.repeatOne) {
       if (_currentTrack != null) {
-        await playTrack(_currentTrack!, queue: _originalQueue.isNotEmpty ? _originalQueue : _queue);
+        await playTrack(_currentTrack!, queue: targetQueue);
       }
       return;
     }
@@ -275,29 +347,32 @@ class PlayerState extends ChangeNotifier {
     
     // 随机播放：从队列中随机选择一首（排除当前歌曲）
     if (_playMode == PlayMode.shuffle) {
-      if (_queue.length == 1) {
+      if (targetQueue.length == 1) {
         // 如果只有一首歌，直接播放
-        nextTrack = _queue[0];
+        nextTrack = targetQueue[0];
         nextIndex = 0;
       } else {
         // 随机选择一首（排除当前歌曲）
-        final availableIndices = List.generate(_queue.length, (i) => i)
+        final availableIndices = List.generate(targetQueue.length, (i) => i)
             .where((i) => i != _currentIndex)
             .toList();
-        nextIndex = availableIndices[math.Random().nextInt(availableIndices.length)];
-        nextTrack = _queue[nextIndex];
+        if (availableIndices.isEmpty) {
+          // 如果没有可用索引，使用第一个
+          nextIndex = 0;
+        } else {
+          nextIndex = availableIndices[math.Random().nextInt(availableIndices.length)];
+        }
+        nextTrack = targetQueue[nextIndex];
       }
     } else {
       // 顺序播放或列表循环：按顺序播放下一首
-      nextIndex = (_currentIndex + 1) % _queue.length;
-      nextTrack = _queue[nextIndex];
+      nextIndex = (_currentIndex + 1) % targetQueue.length;
+      nextTrack = targetQueue[nextIndex];
     }
     
-    // 更新当前索引
-    _currentIndex = nextIndex;
-    
-    // 播放下一首，不传入 queue 参数，避免重新设置队列
-    await playTrack(nextTrack);
+    // 播放下一首，传入 queue 参数确保状态同步
+    // 这确保自动切换时队列和索引都正确更新
+    await playTrack(nextTrack, queue: targetQueue);
   }
 
   Future<void> playPrevious() async {

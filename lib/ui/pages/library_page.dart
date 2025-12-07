@@ -500,10 +500,10 @@ class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStat
             ],
           ),
         ),
-        // 返回顶部浮动按钮（考虑浮动播放栏的存在，放在左侧避免重叠）
+        // 返回顶部浮动按钮
         if (_showAlbumScrollToTop)
           Positioned(
-            left: 16,
+            right: 16,
             bottom: 96,
             child: FloatingActionButton.small(
               onPressed: _scrollAlbumsToTop,
@@ -641,10 +641,10 @@ class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStat
             ],
           ),
         ),
-        // 返回顶部浮动按钮（考虑浮动播放栏的存在，放在左侧避免重叠）
+        // 返回顶部浮动按钮
         if (_showScrollToTop)
           Positioned(
-            left: 16,
+            right: 16,
             bottom: 96,
             child: FloatingActionButton.small(
               onPressed: _scrollToTop,

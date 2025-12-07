@@ -10,18 +10,34 @@ void main() async {
   // 初始化音频播放服务
   final audioPlayerService = AudioPlayerService();
   
-  // 初始化音频处理器（用于 Android 状态栏控制）
-  await audioPlayerService.initialize();
+  // 创建 PlayerState 实例
+  final playerState = PlayerState(audioPlayerService);
   
+  // 先运行应用，确保 FlutterEngine 已准备好
   runApp(
     MultiProvider(
       providers: [
-        ChangeNotifierProvider(
-          create: (_) => PlayerState(audioPlayerService),
+        ChangeNotifierProvider.value(
+          value: playerState,
         ),
       ],
       child: const CrossMusicApp(),
     ),
   );
+  
+  // 延迟初始化音频处理器（确保 FlutterEngine 已完全初始化）
+  // 使用 Future.delayed 确保在应用启动后初始化
+  Future.delayed(const Duration(milliseconds: 500), () async {
+    try {
+      await audioPlayerService.initialize(
+        onSkipToNext: () => playerState.playNext(),
+        onSkipToPrevious: () => playerState.playPrevious(),
+      );
+      print('音频处理器初始化成功');
+    } catch (e) {
+      print('音频处理器初始化失败: $e');
+      // 即使初始化失败，应用仍可继续运行（只是没有状态栏控制）
+    }
+  });
 }
 

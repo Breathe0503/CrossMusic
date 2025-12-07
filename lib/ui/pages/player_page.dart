@@ -828,68 +828,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       context: context,
       isScrollControlled: true,
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      builder: (context) => DraggableScrollableSheet(
-        initialChildSize: 0.6,
-        minChildSize: 0.3,
-        maxChildSize: 0.9,
-        expand: false,
-        builder: (context, scrollController) => Column(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    '播放队列 (${playerState.queue.length})',
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      playerState.clearQueue();
-                      Navigator.pop(context);
-                    },
-                    child: const Text('清空'),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 1),
-            Expanded(
-              child: playerState.queue.isEmpty
-                  ? const Center(child: Text('队列为空'))
-                  : ListView.builder(
-                      controller: scrollController,
-                      itemCount: playerState.queue.length,
-                      itemBuilder: (context, index) {
-                        final track = playerState.queue[index];
-                        final isPlaying = track.id == playerState.currentTrack?.id;
-                        return ListTile(
-                          leading: isPlaying
-                              ? const Icon(Icons.play_arrow, color: Color(0xFF1DB954))
-                              : Text('${index + 1}'),
-                          title: Text(
-                            track.title,
-                            style: TextStyle(
-                              color: isPlaying ? const Color(0xFF1DB954) : null,
-                              fontWeight: isPlaying ? FontWeight.bold : null,
-                            ),
-                          ),
-                          subtitle: Text(track.artist),
-                          onTap: () {
-                            playerState.playTrack(track, queue: playerState.queue);
-                            Navigator.pop(context);
-                          },
-                        );
-                      },
-                    ),
-            ),
-          ],
-        ),
-      ),
+      builder: (context) => _QueueBottomSheetContent(playerState: playerState),
     );
   }
 
@@ -1187,6 +1126,151 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
         );
         break;
     }
+  }
+}
+
+/// 播放队列底部弹窗内容
+class _QueueBottomSheetContent extends StatefulWidget {
+  final PlayerState playerState;
+
+  const _QueueBottomSheetContent({
+    required this.playerState,
+  });
+
+  @override
+  State<_QueueBottomSheetContent> createState() => _QueueBottomSheetContentState();
+}
+
+class _QueueBottomSheetContentState extends State<_QueueBottomSheetContent> {
+  final Map<int, GlobalKey> _itemKeys = {};
+
+  // 滚动到当前播放的歌曲（置于中间位置）
+  void _scrollToCurrentTrack(ScrollController scrollController, BuildContext context) {
+    final currentTrack = widget.playerState.currentTrack;
+    if (currentTrack == null || widget.playerState.queue.isEmpty) return;
+
+    final index = widget.playerState.queue.indexWhere((t) => t.id == currentTrack.id);
+    if (index == -1) return;
+
+    // 估算每个列表项的高度（ListTile 的典型高度）
+    const double itemHeight = 72.0;
+    
+    // 获取实际的视口高度（列表可见区域的高度）
+    // 使用 scrollController.position.viewportDimension 获取当前视口高度
+    final viewportHeight = scrollController.hasClients 
+        ? scrollController.position.viewportDimension 
+        : MediaQuery.of(context).size.height * 0.6 - 80; // 如果还没有客户端，使用估算值
+    
+    // 计算目标位置：让目标项位于视口中间
+    // 目标项的位置 - 视口高度的一半 + 列表项高度的一半
+    final targetItemPosition = index * itemHeight;
+    final targetOffset = targetItemPosition - (viewportHeight / 2) + (itemHeight / 2);
+
+    scrollController.animateTo(
+      targetOffset.clamp(0.0, scrollController.position.maxScrollExtent),
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOut,
+    );
+  }
+
+  // 检查当前播放的歌曲是否在队列中
+  bool _isCurrentTrackInQueue() {
+    final currentTrack = widget.playerState.currentTrack;
+    if (currentTrack == null || widget.playerState.queue.isEmpty) return false;
+    return widget.playerState.queue.any((t) => t.id == currentTrack.id);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DraggableScrollableSheet(
+      initialChildSize: 0.6,
+      minChildSize: 0.3,
+      maxChildSize: 0.9,
+      expand: false,
+      builder: (context, dragScrollController) {
+        return Stack(
+          children: [
+            Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        '播放队列 (${widget.playerState.queue.length})',
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          widget.playerState.clearQueue();
+                          Navigator.pop(context);
+                        },
+                        child: const Text('清空'),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: widget.playerState.queue.isEmpty
+                      ? const Center(child: Text('队列为空'))
+                      : ListView.builder(
+                          controller: dragScrollController,
+                          itemCount: widget.playerState.queue.length,
+                          itemBuilder: (context, index) {
+                            final track = widget.playerState.queue[index];
+                            final isPlaying = track.id == widget.playerState.currentTrack?.id;
+                            
+                            // 为每个列表项创建或获取 GlobalKey
+                            if (!_itemKeys.containsKey(index)) {
+                              _itemKeys[index] = GlobalKey();
+                            }
+                            
+                            return Container(
+                              key: _itemKeys[index],
+                              child: ListTile(
+                                leading: isPlaying
+                                    ? const Icon(Icons.play_arrow, color: Color(0xFF1DB954))
+                                    : Text('${index + 1}'),
+                                title: Text(
+                                  track.title,
+                                  style: TextStyle(
+                                    color: isPlaying ? const Color(0xFF1DB954) : null,
+                                    fontWeight: isPlaying ? FontWeight.bold : null,
+                                  ),
+                                ),
+                                subtitle: Text(track.artist),
+                                onTap: () {
+                                  widget.playerState.playTrack(track, queue: widget.playerState.queue);
+                                  Navigator.pop(context);
+                                },
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+            // 浮动定位按钮
+            if (_isCurrentTrackInQueue())
+              Positioned(
+                right: 16,
+                bottom: 16,
+                child: FloatingActionButton(
+                  onPressed: () => _scrollToCurrentTrack(dragScrollController, context),
+                  tooltip: '定位到当前播放',
+                  backgroundColor: const Color(0xFF1DB954),
+                  child: const Icon(Icons.my_location),
+                ),
+              ),
+          ],
+        );
+      },
+    );
   }
 }
 

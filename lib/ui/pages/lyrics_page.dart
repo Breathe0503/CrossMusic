@@ -31,6 +31,7 @@ class _LyricsPageState extends State<LyricsPage> {
   String _lyricsSource = '服务器';
   bool _isUserScrolling = false;
   int _timeOffsetMs = 0;  // 时间偏移量（毫秒，可以是负数）
+  String? _lastTrackId;  // 记录上一首歌曲的 ID，用于检测歌曲切换
   
   // 每行歌词的估算高度（用于计算滚动位置）
   // 单行约28px，双行约56px，使用平均值
@@ -39,7 +40,16 @@ class _LyricsPageState extends State<LyricsPage> {
   @override
   void initState() {
     super.initState();
-    _loadLyrics();
+    
+    // 初始化当前歌曲 ID
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final playerState = Provider.of<PlayerState>(context, listen: false);
+      final track = playerState.currentTrack;
+      if (track != null) {
+        _lastTrackId = track.id;
+      }
+      _loadLyrics();
+    });
     
     // 监听用户滚动
     _scrollController.addListener(_onScroll);
@@ -294,20 +304,36 @@ class _LyricsPageState extends State<LyricsPage> {
     }
   }
 
-  // 滚动到指定行
+  // 滚动到指定行（让当前行居中显示）
   void _scrollToLine(int index) {
     if (!_scrollController.hasClients || _isUserScrolling) return;
     if (index < 0 || index >= _parsedLyrics.length) return;
     
-    // 计算目标位置（让当前行居中显示）
-    final screenHeight = MediaQuery.of(context).size.height;
-    final targetOffset = (index * _estimatedLineHeight) - (screenHeight / 2) + (_estimatedLineHeight / 2) + 100;
+    // 使用更精确的方法：计算当前行应该位于屏幕中间的位置
+    final viewportHeight = _scrollController.position.viewportDimension;
+    final maxScrollExtent = _scrollController.position.maxScrollExtent;
     
-    _scrollController.animateTo(
-      targetOffset.clamp(0.0, _scrollController.position.maxScrollExtent),
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeOutCubic,
-    );
+    // 计算当前行的位置（使用估算高度，包括 padding）
+    // 每行高度 = 文本高度 + 上下 padding (12 * 2 = 24)
+    final lineHeight = _estimatedLineHeight + 24; // 12px padding * 2
+    final linePosition = index * lineHeight;
+    
+    // 计算目标滚动位置：让当前行位于视口中间
+    // 目标位置 = 行位置 - (视口高度 / 2) + (行高度 / 2)
+    final targetOffset = linePosition - (viewportHeight / 2) + (lineHeight / 2);
+    
+    // 确保目标位置在有效范围内
+    final clampedOffset = targetOffset.clamp(0.0, maxScrollExtent);
+    
+    // 只有当目标位置与当前位置有明显差异时才滚动（避免频繁微调）
+    final currentOffset = _scrollController.position.pixels;
+    if ((clampedOffset - currentOffset).abs() > 20) {
+      _scrollController.animateTo(
+        clampedOffset,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   // 安全的 setState
@@ -700,11 +726,46 @@ class _LyricsPageState extends State<LyricsPage> {
     );
   }
 
+
   @override
   Widget build(BuildContext context) {
     return Consumer<PlayerState>(
       builder: (context, playerState, child) {
         final track = playerState.currentTrack;
+        
+        // 检测歌曲切换：如果歌曲 ID 变化，重新加载歌词并确保自动播放
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (track != null && track.id != _lastTrackId) {
+            print('[歌词页] 检测到歌曲切换: $_lastTrackId -> ${track.id}');
+            _lastTrackId = track.id;
+            
+            // 重置歌词相关状态
+            _safeSetState(() {
+              _lyrics = null;
+              _parsedLyrics = [];
+              _currentLineIndex = -1;
+              _isLoading = true;
+              _error = null;
+            });
+            
+            // 重新加载歌词
+            _loadLyrics();
+            
+            // 如果播放器处于暂停状态，自动开始播放（确保切换歌曲后自动播放）
+            if (!playerState.isPlaying) {
+              // 延迟一小段时间确保歌曲已加载
+              Future.delayed(const Duration(milliseconds: 200), () {
+                if (mounted) {
+                  final currentTrack = playerState.currentTrack;
+                  if (currentTrack?.id == track.id && !playerState.isPlaying) {
+                    print('[歌词页] 自动开始播放新歌曲: ${currentTrack?.title}');
+                    playerState.play();
+                  }
+                }
+              });
+            }
+          }
+        });
 
         return Scaffold(
           appBar: AppBar(

@@ -14,6 +14,7 @@ class Track {
   final int? channelCount;   // 声道数
   final String? suffix;      // 文件格式 (mp3, flac, etc.)
   final int? size;           // 文件大小 (bytes)
+  final String? path;        // 文件路径（用于生成歌词文件名）
 
   Track({
     required this.id,
@@ -29,6 +30,7 @@ class Track {
     this.channelCount,
     this.suffix,
     this.size,
+    this.path,
   });
 
   factory Track.fromJson(Map<String, dynamic> json) {
@@ -46,6 +48,7 @@ class Track {
       channelCount: json['channelCount'] as int?,
       suffix: json['suffix'] as String?,
       size: json['size'] as int?,
+      path: json['path'] as String?,
     );
   }
 
@@ -64,6 +67,7 @@ class Track {
       'channelCount': channelCount,
       'suffix': suffix,
       'size': size,
+      if (path != null) 'path': path,
     };
   }
   

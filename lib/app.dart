@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -43,6 +44,41 @@ class CrossMusicApp extends StatelessWidget {
       routerConfig: _router,
     );
   }
+}
+
+/// 预览：CrossMusicApp
+/// 在 IDE 中可以使用此函数预览应用主题
+Widget previewCrossMusicApp() {
+  return MaterialApp(
+    title: 'CrossMusic',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      useMaterial3: true,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: const Color(0xFF1DB954), // Spotify 绿色
+        brightness: Brightness.dark,
+      ),
+      scaffoldBackgroundColor: const Color(0xFF121212),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Color(0xFF121212),
+        elevation: 0,
+      ),
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: Colors.transparent,
+      listTileTheme: const ListTileThemeData(
+        enableFeedback: false,
+      ),
+    ),
+    home: Scaffold(
+      appBar: AppBar(title: const Text('CrossMusic Preview')),
+      body: const Center(
+        child: Text(
+          'CrossMusic App Preview',
+          style: TextStyle(fontSize: 24),
+        ),
+      ),
+    ),
+  );
 }
 
 final GoRouter _router = GoRouter(
@@ -119,16 +155,33 @@ class MainNavigation extends StatefulWidget {
   State<MainNavigation> createState() => _MainNavigationState();
 }
 
-class _MainNavigationState extends State<MainNavigation> {
+class _MainNavigationState extends State<MainNavigation>
+    with SingleTickerProviderStateMixin {
   int _currentIndex = 0;
   bool _isPlayerBarCollapsed = false;
   final GlobalKey<BottomPlayerBarState> _playerBarKey = GlobalKey<BottomPlayerBarState>();
+  late AnimationController _rotationController;
 
   final List<Widget> _pages = [
     const HomePage(),
     const SearchPage(),
     const LibraryPage(),
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    _rotationController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 10), // 10秒转一圈
+    );
+  }
+
+  @override
+  void dispose() {
+    _rotationController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -146,9 +199,20 @@ class _MainNavigationState extends State<MainNavigation> {
                 final track = playerState.currentTrack;
                 if (track == null) return const SizedBox.shrink();
                 
+                // 根据播放状态控制旋转动画
+                if (playerState.isPlaying) {
+                  if (!_rotationController.isAnimating) {
+                    _rotationController.repeat();
+                  }
+                } else {
+                  if (_rotationController.isAnimating) {
+                    _rotationController.stop();
+                  }
+                }
+                
                 return Positioned(
                   right: 16,
-                  bottom: 80, // 在底部导航栏上方
+                  bottom: 22,
                   child: Material(
                     color: Colors.transparent,
                     child: InkWell(
@@ -172,33 +236,41 @@ class _MainNavigationState extends State<MainNavigation> {
                           ],
                         ),
                         child: ClipOval(
-                          child: track.coverUrl != null
-                              ? CachedNetworkImage(
-                                  imageUrl: track.coverUrl!,
-                                  fit: BoxFit.cover,
-                                  placeholder: (context, url) => Container(
-                                    color: Colors.grey[700],
-                                    child: const Center(
-                                      child: CircularProgressIndicator(strokeWidth: 2),
-                                    ),
-                                  ),
-                                  errorWidget: (context, url, error) => Container(
-                                    color: Colors.grey[700],
-                                    child: const Icon(
-                                      Icons.music_note,
-                                      color: Colors.white54,
-                                      size: 16,
-                                    ),
-                                  ),
-                                )
-                              : Container(
-                                  color: Colors.grey[700],
-                                  child: const Icon(
-                                    Icons.music_note,
-                                    color: Colors.white54,
-                                    size: 16,
-                                  ),
-                                ),
+                          child: AnimatedBuilder(
+                            animation: _rotationController,
+                            builder: (context, child) {
+                              return Transform.rotate(
+                                angle: _rotationController.value * 2 * math.pi,
+                                child: track.coverUrl != null
+                                    ? CachedNetworkImage(
+                                        imageUrl: track.coverUrl!,
+                                        fit: BoxFit.cover,
+                                        placeholder: (context, url) => Container(
+                                          color: Colors.grey[700],
+                                          child: const Center(
+                                            child: CircularProgressIndicator(strokeWidth: 2),
+                                          ),
+                                        ),
+                                        errorWidget: (context, url, error) => Container(
+                                          color: Colors.grey[700],
+                                          child: const Icon(
+                                            Icons.music_note,
+                                            color: Colors.white54,
+                                            size: 16,
+                                          ),
+                                        ),
+                                      )
+                                    : Container(
+                                        color: Colors.grey[700],
+                                        child: const Icon(
+                                          Icons.music_note,
+                                          color: Colors.white54,
+                                          size: 16,
+                                        ),
+                                      ),
+                              );
+                            },
+                          ),
                         ),
                       ),
                     ),
@@ -250,5 +322,27 @@ class _MainNavigationState extends State<MainNavigation> {
       ),
     );
   }
+}
+
+/// 预览：MainNavigation
+/// 在 IDE 中可以使用此函数预览主导航界面
+Widget previewMainNavigation() {
+  return MaterialApp(
+    theme: ThemeData(
+      useMaterial3: true,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: const Color(0xFF1DB954),
+        brightness: Brightness.dark,
+      ),
+      scaffoldBackgroundColor: const Color(0xFF121212),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Color(0xFF121212),
+        elevation: 0,
+      ),
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: Colors.transparent,
+    ),
+    home: const MainNavigation(),
+  );
 }
 
