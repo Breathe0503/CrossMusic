@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'app.dart';
 import 'core/state/player_state.dart';
+import 'core/state/download_state.dart';
 import 'core/services/audio_player_service.dart';
 
 void main() async {
@@ -10,8 +11,9 @@ void main() async {
   // 初始化音频播放服务
   final audioPlayerService = AudioPlayerService();
   
-  // 创建 PlayerState 实例
+  // 创建状态实例
   final playerState = PlayerState(audioPlayerService);
+  final downloadState = DownloadState();
   
   // 先运行应用，确保 FlutterEngine 已准备好
   runApp(
@@ -19,6 +21,9 @@ void main() async {
       providers: [
         ChangeNotifierProvider.value(
           value: playerState,
+        ),
+        ChangeNotifierProvider.value(
+          value: downloadState,
         ),
       ],
       child: const CrossMusicApp(),

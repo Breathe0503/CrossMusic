@@ -33,9 +33,8 @@ class _LyricsPageState extends State<LyricsPage> {
   int _timeOffsetMs = 0;  // 时间偏移量（毫秒，可以是负数）
   String? _lastTrackId;  // 记录上一首歌曲的 ID，用于检测歌曲切换
   
-  // 每行歌词的估算高度（用于计算滚动位置）
-  // 单行约28px，双行约56px，使用平均值
-  static const double _estimatedLineHeight = 42.0;
+  // 每行歌词的 GlobalKey，用于精确定位滚动
+  final Map<int, GlobalKey> _lineKeys = {};
 
   @override
   void initState() {
@@ -309,31 +308,36 @@ class _LyricsPageState extends State<LyricsPage> {
     if (!_scrollController.hasClients || _isUserScrolling) return;
     if (index < 0 || index >= _parsedLyrics.length) return;
     
-    // 使用更精确的方法：计算当前行应该位于屏幕中间的位置
-    final viewportHeight = _scrollController.position.viewportDimension;
-    final maxScrollExtent = _scrollController.position.maxScrollExtent;
-    
-    // 计算当前行的位置（使用估算高度，包括 padding）
-    // 每行高度 = 文本高度 + 上下 padding (12 * 2 = 24)
-    final lineHeight = _estimatedLineHeight + 24; // 12px padding * 2
-    final linePosition = index * lineHeight;
-    
-    // 计算目标滚动位置：让当前行位于视口中间
-    // 目标位置 = 行位置 - (视口高度 / 2) + (行高度 / 2)
-    final targetOffset = linePosition - (viewportHeight / 2) + (lineHeight / 2);
-    
-    // 确保目标位置在有效范围内
-    final clampedOffset = targetOffset.clamp(0.0, maxScrollExtent);
-    
-    // 只有当目标位置与当前位置有明显差异时才滚动（避免频繁微调）
-    final currentOffset = _scrollController.position.pixels;
-    if ((clampedOffset - currentOffset).abs() > 20) {
-      _scrollController.animateTo(
-        clampedOffset,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOutCubic,
-      );
+    // 获取该行的 GlobalKey
+    final key = _lineKeys[index];
+    if (key == null) {
+      // 如果 key 不存在，延迟重试
+      Future.delayed(const Duration(milliseconds: 50), () {
+        if (mounted && !_isUserScrolling) {
+          _scrollToLine(index);
+        }
+      });
+      return;
     }
+    
+    final context = key.currentContext;
+    if (context == null || !context.mounted) {
+      // 如果 context 不存在或未挂载，延迟重试
+      Future.delayed(const Duration(milliseconds: 50), () {
+        if (mounted && !_isUserScrolling) {
+          _scrollToLine(index);
+        }
+      });
+      return;
+    }
+    
+    // 使用 Scrollable.ensureVisible 精确定位，自动处理高度变化
+    Scrollable.ensureVisible(
+      context,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+      alignment: 0.5, // 居中显示（0.0 是顶部，1.0 是底部，0.5 是中间）
+    );
   }
 
   // 安全的 setState
@@ -746,6 +750,7 @@ class _LyricsPageState extends State<LyricsPage> {
               _currentLineIndex = -1;
               _isLoading = true;
               _error = null;
+              _lineKeys.clear(); // 清空行键，避免内存泄漏
             });
             
             // 重新加载歌词
@@ -1048,12 +1053,19 @@ class _LyricsPageState extends State<LyricsPage> {
               final isCurrent = index == _currentLineIndex;
               final isPast = index < _currentLineIndex;
               
+              // 为每行创建或获取 GlobalKey
+              if (!_lineKeys.containsKey(index)) {
+                _lineKeys[index] = GlobalKey();
+              }
+              final lineKey = _lineKeys[index]!;
+              
               return GestureDetector(
                 onTap: () {
                   // 点击歌词跳转到对应位置
                   playerState.seek(line.time);
                 },
                 child: Padding(
+                  key: lineKey,
                   padding: const EdgeInsets.symmetric(vertical: 12.0),
                   child: AnimatedDefaultTextStyle(
                     duration: const Duration(milliseconds: 300),

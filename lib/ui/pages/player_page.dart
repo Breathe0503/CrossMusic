@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/state/player_state.dart';
+import '../../core/state/download_state.dart';
 import '../../core/services/api_service.dart';
 
 class PlayerPage extends StatefulWidget {
@@ -262,38 +263,60 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                 onSelected: (value) {
                   _handleMenuAction(context, value, playerState);
                 },
-                itemBuilder: (context) => [
-                  const PopupMenuItem(
-                    value: 'add_to_playlist',
-                    child: Row(
-                      children: [
-                        Icon(Icons.playlist_add, size: 20),
-                        SizedBox(width: 12),
-                        Text('添加到播放列表'),
-                      ],
+                itemBuilder: (context) {
+                  final downloadState = Provider.of<DownloadState>(context, listen: false);
+                  final track = playerState.currentTrack;
+                  final isDownloaded = track != null && downloadState.isDownloaded(track.id);
+                  final isDownloading = track != null && downloadState.isDownloading(track.id);
+                  
+                  return [
+                    const PopupMenuItem(
+                      value: 'add_to_playlist',
+                      child: Row(
+                        children: [
+                          Icon(Icons.playlist_add, size: 20),
+                          SizedBox(width: 12),
+                          Text('添加到播放列表'),
+                        ],
+                      ),
                     ),
-                  ),
-                  const PopupMenuItem(
-                    value: 'view_artist',
-                    child: Row(
-                      children: [
-                        Icon(Icons.person, size: 20),
-                        SizedBox(width: 12),
-                        Text('查看艺术家'),
-                      ],
+                    if (track != null)
+                      PopupMenuItem(
+                        value: isDownloaded ? 'delete_download' : 'download',
+                        child: Row(
+                          children: [
+                            Icon(
+                              isDownloaded ? Icons.delete : Icons.download,
+                              size: 20,
+                              color: isDownloaded ? Colors.red : null,
+                            ),
+                            const SizedBox(width: 12),
+                            Text(isDownloaded ? '删除下载' : isDownloading ? '下载中...' : '下载到本地'),
+                          ],
+                        ),
+                      ),
+                    const PopupMenuItem(
+                      value: 'view_artist',
+                      child: Row(
+                        children: [
+                          Icon(Icons.person, size: 20),
+                          SizedBox(width: 12),
+                          Text('查看艺术家'),
+                        ],
+                      ),
                     ),
-                  ),
-                  const PopupMenuItem(
-                    value: 'share',
-                    child: Row(
-                      children: [
-                        Icon(Icons.share, size: 20),
-                        SizedBox(width: 12),
-                        Text('分享'),
-                      ],
+                    const PopupMenuItem(
+                      value: 'share',
+                      child: Row(
+                        children: [
+                          Icon(Icons.share, size: 20),
+                          SizedBox(width: 12),
+                          Text('分享'),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ];
+                },
               ),
             ],
           ),
@@ -1101,9 +1124,11 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     BuildContext context,
     String action,
     PlayerState playerState,
-  ) {
+  ) async {
     final track = playerState.currentTrack;
     if (track == null) return;
+
+    final downloadState = Provider.of<DownloadState>(context, listen: false);
 
     switch (action) {
       case 'add_to_playlist':
@@ -1113,6 +1138,70 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
             duration: Duration(seconds: 2),
           ),
         );
+        break;
+      case 'download':
+        try {
+          await downloadState.downloadTrack(track);
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('开始下载 "${track.title}"'),
+                duration: const Duration(seconds: 2),
+              ),
+            );
+          }
+        } catch (e) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('下载失败: $e'),
+                duration: const Duration(seconds: 2),
+              ),
+            );
+          }
+        }
+        break;
+      case 'delete_download':
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('删除下载'),
+            content: Text('确定要删除 "${track.title}" 的本地文件吗？'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('取消'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('删除', style: TextStyle(color: Colors.red)),
+              ),
+            ],
+          ),
+        );
+        
+        if (confirmed == true) {
+          try {
+            await downloadState.deleteDownloadedTrack(track);
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('已删除 "${track.title}"'),
+                  duration: const Duration(seconds: 2),
+                ),
+              );
+            }
+          } catch (e) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('删除失败: $e'),
+                  duration: const Duration(seconds: 2),
+                ),
+              );
+            }
+          }
+        }
         break;
       case 'view_artist':
         _showArtistInfo(context, track.artist);
