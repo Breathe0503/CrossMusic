@@ -2,6 +2,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:audio_service/audio_service.dart';
 import '../models/track.dart';
 import 'audio_handler_service.dart';
+import 'local_music_service.dart';
 
 class AudioPlayerService {
   final AudioPlayer _audioPlayer = AudioPlayer();
@@ -64,8 +65,16 @@ class AudioPlayerService {
             }
           }
           
-          // 设置新的音频URL
-          await _audioPlayer.setUrl(track.audioUrl);
+          // 本地文件使用 setFilePath，content:// 或网络 URL 使用 setUrl
+          if (LocalMusicService.isLocalPath(track.audioUrl)) {
+            if (track.audioUrl.startsWith('content://')) {
+              await _audioPlayer.setUrl(track.audioUrl);
+            } else {
+              await _audioPlayer.setFilePath(track.audioUrl);
+            }
+          } else {
+            await _audioPlayer.setUrl(track.audioUrl);
+          }
           
           // 更新音频处理器（用于状态栏显示）
           if (_audioHandler != null && _audioHandler is CrossMusicAudioHandler) {

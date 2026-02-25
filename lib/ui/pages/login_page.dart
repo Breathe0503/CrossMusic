@@ -38,6 +38,15 @@ class _LoginPageState extends State<LoginPage> {
     });
   }
 
+  /// 暂不登录，直接进入应用（可使用本地音乐等）
+  Future<void> _enterWithoutLogin() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('skip_login', true);
+    if (mounted) {
+      context.go('/');
+    }
+  }
+
   Future<void> _handleLogin() async {
     if (!_formKey.currentState!.validate()) {
       return;
@@ -60,12 +69,12 @@ class _LoginPageState extends State<LoginPage> {
       final isConnected = await _apiService.ping();
       
       if (isConnected) {
-        // 登录成功，保存登录状态
+        // 登录成功，保存登录状态并清除「暂不登录」标记
         final prefs = await SharedPreferences.getInstance();
         await prefs.setBool('is_logged_in', true);
-        
+        await prefs.remove('skip_login');
+
         if (mounted) {
-          // 跳转到主应用
           context.go('/');
         }
       } else {
@@ -264,11 +273,24 @@ class _LoginPageState extends State<LoginPage> {
                             ),
                           ),
                   ),
+                  const SizedBox(height: 12),
+
+                  // 暂不登录，直接进入
+                  TextButton(
+                    onPressed: _isLoading ? null : _enterWithoutLogin,
+                    child: Text(
+                      '暂不登录，直接进入',
+                      style: TextStyle(
+                        color: Colors.grey[400],
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 16),
 
                   // 提示信息
                   Text(
-                    '首次登录需要输入服务器地址、用户名和密码',
+                    '登录后可同步歌单与在线播放；暂不登录可使用本地音乐等功能',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Colors.grey,

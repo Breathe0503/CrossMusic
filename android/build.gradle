@@ -34,6 +34,29 @@ subprojects {
     project.evaluationDependsOn(':app')
 }
 
+// 为未声明 namespace 的 Android 库插件注入 namespace（兼容 AGP 8+）
+// flutter_media_metadata 等旧插件未在 build.gradle 中声明 namespace，需在求值前补上
+subprojects { subproject ->
+    subproject.beforeEvaluate {
+        if (subproject.name == 'flutter_media_metadata') {
+            def buildFile = file("${subproject.projectDir}/build.gradle")
+            if (buildFile.exists() && !buildFile.text.contains("namespace")) {
+                def pkg = "com.alexmercerind.flutter_media_metadata"
+                def manifestFile = file("${subproject.projectDir}/src/main/AndroidManifest.xml")
+                if (manifestFile.exists()) {
+                    try {
+                        def parsed = new XmlSlurper().parse(manifestFile)
+                        def manifestPkg = parsed.@package.toString()
+                        if (manifestPkg != null && !manifestPkg.isEmpty()) pkg = manifestPkg
+                    } catch (e) { /* use default */ }
+                }
+                buildFile.append("\nandroid { namespace \"$pkg\" }\n")
+                println "Patched namespace for ${subproject.name}: $pkg"
+            }
+        }
+    }
+}
+
 tasks.register("clean", Delete) {
     delete rootProject.buildDir
 }

@@ -12,6 +12,7 @@
 - ✅ 最近播放记录
 - ✅ 歌词显示（实时歌词、完整歌词页面）
 - ✅ Android 状态栏媒体控制
+- ✅ 本地音乐文件夹读取（选择文件夹或选择多个音频文件）
 - ✅ 现代化 UI 设计（参考 Spotify 风格）
 
 ## 🚀 环境要求
@@ -67,7 +68,8 @@ lib/
 │   │   └── playlist.dart
 │   ├── services/            # 服务层
 │   │   ├── audio_player_service.dart
-│   │   └── api_service.dart
+│   │   ├── api_service.dart
+│   │   └── local_music_service.dart
 │   └── state/               # 状态管理
 │       └── player_state.dart
 └── ui/
@@ -163,6 +165,9 @@ flutter build ios --release
 - **http/dio** - 网络请求
 - **cached_network_image** - 图片缓存
 - **palette_generator** - 颜色提取
+- **file_picker** - 选择文件夹/文件
+- **flutter_media_metadata** - 本地音频元数据
+- **permission_handler** - 存储权限
 
 ## 📝 开发说明
 
@@ -175,6 +180,13 @@ flutter build ios --release
 - ✅ 歌词显示功能（实时歌词、完整歌词页面）
 - ✅ Android 状态栏媒体控制
 - ✅ 与 Navidrome 服务器集成
+
+### 本地音乐使用说明
+
+- 在「音乐库」页切换到 **本地音乐** 标签。
+- **选择音乐文件夹**：选择设备上的一个文件夹，应用会递归扫描其中的音频文件（支持 mp3、m4a、flac、ogg、wav、aac、opus）。
+- **选择音频文件**：一次选择多个音频文件加入列表（在部分 Android 设备上若无法直接扫描文件夹，可用此方式添加）。
+- 首次使用需授予存储/音频读取权限。
 
 ### 下一步开发
 

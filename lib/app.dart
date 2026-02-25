@@ -84,21 +84,28 @@ Widget previewCrossMusicApp() {
 final GoRouter _router = GoRouter(
   initialLocation: '/',
   redirect: (context, state) async {
-    // 异步检查登录状态
     final isLoggedIn = await _checkLoginStatus();
+    final skipLogin = await _hasSkippedLogin();
     final isLoginPage = state.matchedLocation == '/login';
-    
-    // 如果未登录且不在登录页面，重定向到登录页面
-    if (!isLoggedIn && !isLoginPage) {
+    // 已登录或选择了暂不登录，均可进入应用
+    final canEnterApp = isLoggedIn || skipLogin;
+
+    // 不能进入且不在登录页时，跳转到登录页
+    if (!canEnterApp && !isLoginPage) {
       return '/login';
     }
-    
-    // 如果已登录且在登录页面，重定向到首页
+
+    // 已登录且在登录页，跳转到首页
     if (isLoggedIn && isLoginPage) {
       return '/';
     }
-    
-    return null; // 不需要重定向
+
+    // 选择了暂不登录且在登录页，跳转到首页
+    if (skipLogin && isLoginPage) {
+      return '/';
+    }
+
+    return null;
   },
   routes: [
     GoRoute(
@@ -135,14 +142,21 @@ final GoRouter _router = GoRouter(
 Future<bool> _checkLoginStatus() async {
   try {
     final prefs = await SharedPreferences.getInstance();
-    // 检查是否有登录标记和必要的配置
     final isLoggedIn = prefs.getBool('is_logged_in') ?? false;
     final hasServerUrl = prefs.getString('navidrome_server_url')?.isNotEmpty ?? false;
     final hasUsername = prefs.getString('navidrome_username')?.isNotEmpty ?? false;
     final hasPassword = prefs.getString('navidrome_password')?.isNotEmpty ?? false;
-    
-    // 如果所有条件都满足，则认为已登录
     return isLoggedIn && hasServerUrl && hasUsername && hasPassword;
+  } catch (e) {
+    return false;
+  }
+}
+
+/// 是否选择了「暂不登录」直接进入
+Future<bool> _hasSkippedLogin() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool('skip_login') ?? false;
   } catch (e) {
     return false;
   }

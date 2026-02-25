@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../../core/models/playlist.dart';
 import '../../core/models/track.dart';
 import '../../core/services/api_service.dart';
+import '../../core/services/local_music_service.dart';
 import '../../core/state/player_state.dart';
 import '../widgets/playlist_card.dart';
 import '../widgets/track_list_item.dart';
@@ -39,15 +41,24 @@ class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStat
   int _totalSongCount = 0;  // 歌曲总数
   bool _showScrollToTop = false;  // 是否显示返回顶部按钮
   
+  // 本地音乐相关状态
+  final LocalMusicService _localMusicService = LocalMusicService();
+  final ScrollController _localScrollController = ScrollController();
+  List<Track> _localTracks = [];
+  bool _isLoadingLocal = false;
+  bool _localInitialized = false;
+  bool _showLocalScrollToTop = false;
+  
   static const int _pageSize = 30;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this, initialIndex: 1);
+    _tabController = TabController(length: 3, vsync: this, initialIndex: 1);
     _tabController.addListener(_onTabChanged);
     _albumScrollController.addListener(_onAlbumScroll);
     _songScrollController.addListener(_onSongScroll);
+    _localScrollController.addListener(_onLocalScroll);
     _loadSongs();  // 默认加载歌曲
   }
 
@@ -59,6 +70,8 @@ class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStat
     _albumScrollController.dispose();
     _songScrollController.removeListener(_onSongScroll);
     _songScrollController.dispose();
+    _localScrollController.removeListener(_onLocalScroll);
+    _localScrollController.dispose();
     super.dispose();
   }
 
@@ -71,6 +84,24 @@ class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStat
     if (_tabController.index == 1 && !_songsInitialized && !_isLoadingSongs) {
       _loadSongs();
     }
+    if (_tabController.index == 2 && !_localInitialized && !_isLoadingLocal) {
+      _loadLocalMusic();
+    }
+  }
+
+  void _onLocalScroll() {
+    final showButton = _localScrollController.position.pixels > 500;
+    if (showButton != _showLocalScrollToTop) {
+      setState(() => _showLocalScrollToTop = showButton);
+    }
+  }
+
+  void _scrollLocalToTop() {
+    _localScrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOut,
+    );
   }
 
   void _onAlbumScroll() {
@@ -225,6 +256,89 @@ class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStat
     }
   }
 
+  // ========== 本地音乐 ==========
+  Future<bool> _requestStoragePermission() async {
+    if (!await Permission.storage.isGranted &&
+        !await Permission.audio.isGranted) {
+      final status = await Permission.storage.request();
+      if (status.isGranted) return true;
+      final audioStatus = await Permission.audio.request();
+      return audioStatus.isGranted;
+    }
+    return true;
+  }
+
+  Future<void> _loadLocalMusic() async {
+    setState(() {
+      _isLoadingLocal = true;
+      _localInitialized = true;
+    });
+    try {
+      final tracks = await _localMusicService.scanLocalMusic();
+      if (mounted) {
+        setState(() {
+          _localTracks = tracks;
+          _isLoadingLocal = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isLoadingLocal = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('加载本地音乐失败: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _pickMusicFolder() async {
+    final granted = await _requestStoragePermission();
+    if (!granted && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('需要存储权限才能选择文件夹'),
+        ),
+      );
+      return;
+    }
+    final path = await _localMusicService.pickFolder();
+    if (path == null || !mounted) return;
+    await _localMusicService.setMusicFolderPath(path);
+    if (path.startsWith('content://') && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('当前环境无法直接扫描文件夹，请使用「选择音频文件」添加音乐'),
+        ),
+      );
+    }
+    await _loadLocalMusic();
+  }
+
+  Future<void> _pickAudioFiles() async {
+    final granted = await _requestStoragePermission();
+    if (!granted && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('需要存储权限才能选择文件')),
+      );
+      return;
+    }
+    final paths = await _localMusicService.pickAudioFiles();
+    if (paths.isEmpty || !mounted) return;
+    await _localMusicService.setLocalFilePaths(paths);
+    await _loadLocalMusic();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已添加 ${paths.length} 个音频文件')),
+      );
+    }
+  }
+
+  void _playLocalTrack(Track track, int index) {
+    final playerState = Provider.of<PlayerState>(context, listen: false);
+    playerState.playTrack(track, queue: _localTracks);
+    context.push('/player');
+  }
+
   // ========== 播放歌曲 ==========
   void _playTrack(Track track, int index) {
     final playerState = Provider.of<PlayerState>(context, listen: false);
@@ -315,9 +429,11 @@ class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStat
       ),
     );
 
-    // 先 dispose 控制器
-    nameController.dispose();
-    descriptionController.dispose();
+    // 延迟到下一帧再 dispose，避免对话框路由拆解时 TextField 仍引用已 dispose 的 controller
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      nameController.dispose();
+      descriptionController.dispose();
+    });
 
     // 然后使用返回的值
     if (result != null && result['name'] != null) {
@@ -392,6 +508,7 @@ class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStat
           tabs: const [
             Tab(icon: Icon(Icons.album), text: '专辑'),
             Tab(icon: Icon(Icons.music_note), text: '全部歌曲'),
+            Tab(icon: Icon(Icons.folder), text: '本地音乐'),
           ],
           indicatorColor: theme.colorScheme.primary,
           labelColor: theme.colorScheme.primary,
@@ -403,6 +520,7 @@ class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStat
         children: [
           _buildAlbumsTab(),
           _buildSongsTab(),
+          _buildLocalTab(),
         ],
       ),
     );
@@ -648,6 +766,143 @@ class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStat
             bottom: 96,
             child: FloatingActionButton.small(
               onPressed: _scrollToTop,
+              tooltip: '返回顶部',
+              child: const Icon(Icons.arrow_upward),
+            ),
+          ),
+      ],
+    );
+  }
+
+  // ========== 本地音乐标签页 ==========
+  Widget _buildLocalTab() {
+    if (!_localInitialized && !_isLoadingLocal) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _loadLocalMusic();
+      });
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_isLoadingLocal) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_localTracks.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.folder, size: 64, color: Colors.grey[600]),
+              const SizedBox(height: 16),
+              Text(
+                '添加本地音乐',
+                style: TextStyle(
+                  color: Colors.grey[500],
+                  fontSize: 16,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '选择音乐文件夹或多个音频文件',
+                style: TextStyle(
+                  color: Colors.grey[600],
+                  fontSize: 14,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 24),
+              FilledButton.icon(
+                onPressed: _pickMusicFolder,
+                icon: const Icon(Icons.folder_open),
+                label: const Text('选择音乐文件夹'),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                ),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _pickAudioFiles,
+                icon: const Icon(Icons.audio_file),
+                label: const Text('选择音频文件'),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return Stack(
+      children: [
+        RefreshIndicator(
+          onRefresh: _loadLocalMusic,
+          child: CustomScrollView(
+            controller: _localScrollController,
+            slivers: [
+              SliverToBoxAdapter(
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: () {
+                            if (_localTracks.isNotEmpty) {
+                              final playerState = Provider.of<PlayerState>(
+                                context,
+                                listen: false,
+                              );
+                              playerState.playTrack(
+                                _localTracks.first,
+                                queue: _localTracks,
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.play_arrow),
+                          label: Text('播放全部 (${_localTracks.length})'),
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      IconButton.filled(
+                        onPressed: () async {
+                          await _pickAudioFiles();
+                        },
+                        icon: const Icon(Icons.add),
+                        tooltip: '添加更多',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    final track = _localTracks[index];
+                    return TrackListItem(
+                      track: track,
+                      onTap: () => _playLocalTrack(track, index),
+                      showDownloadButton: false,
+                    );
+                  },
+                  childCount: _localTracks.length,
+                ),
+              ),
+              const SliverToBoxAdapter(
+                child: SizedBox(height: 80),
+              ),
+            ],
+          ),
+        ),
+        if (_showLocalScrollToTop)
+          Positioned(
+            right: 16,
+            bottom: 96,
+            child: FloatingActionButton.small(
+              onPressed: _scrollLocalToTop,
               tooltip: '返回顶部',
               child: const Icon(Icons.arrow_upward),
             ),
