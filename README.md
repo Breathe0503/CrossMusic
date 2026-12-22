@@ -1,5 +1,7 @@
 # CrossMusic - 跨平台音乐播放器
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 参考 Spotify 设计的移动端音乐播放器应用，使用 Flutter 开发，支持 iOS 和 Android。
 
 ## 📱 功能特性
